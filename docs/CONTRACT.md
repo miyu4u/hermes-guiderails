@@ -41,6 +41,7 @@
 | `mode`, `effect_policy` | `strict`, `pattern` |
 | `max_rejections` | `3`. 0 이상의 정수이며 `0`이면 첫 감지부터 경고 후 통과 |
 | `response.enabled`, `response.mode` | `false`, 프로필 모드 상속. `observe`는 최종 응답 경고, `strict`는 고정 안내 교체와 지원 native Codex 평문 replay pruning을 요청합니다. |
+| `reasoning.enabled`, `reasoning.mode` | `false`, `advisory`. 지원되는 평문 reasoning을 검사합니다. `strict`는 검증된 경로에서 위반 후보를 제거합니다. 지원 조건과 예외는 [reasoning 계약](REASONING.md)을 따릅니다. |
 | `limits` | 후보 1 MiB, 규칙 1,000개, 패턴 4,096자, 매치 10,000개, 정규식 20 ms, 검사 1,000 ms, 컴파일 2초, 변경 비교 1,000 ms |
 | `logging` | outbox 10,000개(최솟값 2), JSONL 10 MiB 또는 UTC 날짜 기준 회전, 보관 30일·회전본 최대 200 MiB. 발췌 기본 꺼짐; 사용 시 기본 160자·1일 |
 | `guidance_templates` | 항목별 선택 설정. 기본값은 [내장 영어 문구](../src/guiderails/guidance.py)입니다. |
@@ -60,7 +61,7 @@
 
 ### Inspection Scope and Boundaries
 
-- 활성 검사 범위는 `tool.arguments`, 지원되는 로컬 파일 후보의 `artifact.text`, 그리고 켠 프로필에서의 최종 `assistant.text`입니다. 분할 delta는 최종 답변으로 조립된 뒤 검사합니다. `tool.result`, reasoning 및 중간 진행 출력은 검사하지 않습니다.
+- 활성 검사 범위는 `tool.arguments`, 지원되는 로컬 파일 후보의 `artifact.text`, 켠 프로필에서의 최종 `assistant.text`와 지원 평문 `assistant.reasoning`입니다. 분할 delta는 조립된 최종 답변 또는 지원 reasoning 후보에서 검사합니다. `tool.result`와 중간 진행 출력은 검사하지 않습니다.
 - 최종 응답은 기존 판정 엔진을 사용합니다. 감사에 `surface: assistant.text`, 규칙 ID·위치, `decision: warned_allowed` 또는 `replaced`, `display_action_applied: warn` 또는 `replace`를 남깁니다. Intake는 별도 `response_pruning`에 `pruning_action: removed/not_present/unsupported`와 제거 수를 기록하고 실패는 `inspection_error`로 구분합니다. 응답 본문 발췌를 저장하지 않고 도구 거절 장부를 쓰지 않습니다. 여러 변환 훅이 등록되면 Hermes는 첫 비어 있지 않은 결과를 사용하므로 로컬 조치 감사만으로 최종 전달이나 durable 제거를 확인할 수 없습니다.
 - 일반 도구와 MCP 도구는 Hermes가 전달한 인자의 문자열 값을 검사합니다. 인자 선택자를 지정하면 해당 도구명과 경로를 적용하고 감사 위치에는 실제 배열 인덱스를 남깁니다. 객체 키 자체나 원격 서비스가 저장한 결과는 검사하지 않습니다.
 - 로컬 `write_file`, `edit`, `edit_file`, `patch`의 지원 형식에서는 쓰기·정확 교체·지원되는 v4a 패치의 변경 후 후보를 계산합니다. 실행 전 게이트는 변경 후 파일 후보 전체를 검사하므로 `introduced`를 지정해도 이전부터 남아 있는 표현을 감지할 수 있습니다. 대체 문자열만 검사하려면 해당 인자에 선택자를 지정합니다.

@@ -53,6 +53,8 @@ Provider가 reasoning을 노출하는지는 model과 API 응답에 따라 달라
 
 DB 감사 기록 실패는 logger에 별도로 남긴다. Strict 후처리는 턴 중단이나 자동 재시도를 수행하지 않는다.
 
+`post_api_request`가 시간 초과하면 host는 콜백 완료를 기다리지 않고 계속 진행할 수 있다. 늦게 완료된 reasoning 후보 변경이나 `removed` 감사만으로 이미 저장된 transcript와 후속 요청에서 원문이 제거됐다고 판단할 수 없다. 이 시간 초과 경로의 durable 제거는 검증·보장 범위 밖이다.
+
 ## 스트리밍 경계
 
 `on_stream_delta`는 이미 관찰된 reasoning delta의 문자 수와 `already_emitted` 이벤트를 남긴다. 각 delta의 평문을 저장하거나 규칙별 부분 검사에 사용하지 않는다. 분할된 텍스트의 일치 검사는 intake에서 완성된 평문을 대상으로 수행한다. Hook 전달은 비동기이므로 stream 이벤트의 부재만으로 미송출 상태를 판단할 수 없다. 이미 전달된 delta는 유지되며 모든 후처리 이벤트는 `display_action_applied=not_retracted`를 기록한다.

@@ -188,4 +188,4 @@ This project was inspired by omp's [ttsr](https://omp.sh/docs/ttsr). It's a grea
 
 ## Reasoning
 
-[Reasoning 검사와 지원표](docs/REASONING.md)에서 기본 비활성 설정, 고정 Hermes 계약, 평문 후보 제거와 스트리밍 경계를 확인할 수 있습니다.
+Reasoning inspection is off by default. Set `reasoning: {enabled: true, mode: advisory}` and add `assistant.reasoning` to a rule's scopes. Advisory preserves the original and records a warning and rule ID; `strict` removes matching plaintext candidates on the verified path. The supported path is in-process OpenAI Chat Completions on the fingerprinted Hermes host. Codex, signed or opaque payloads, already emitted deltas, and unsupported providers are not covered by that removal guarantee. See the [reasoning contract](docs/REASONING.md) and [rule example](examples/README.md#reasoning).

@@ -22,13 +22,13 @@ for category in unit integration; do
 done
 ```
 
-Native E2E만 실행하려면 `HERMES_CHECKOUT`을 `caafe5389ae585ef77387a962aee05b1bcf17029`의 깨끗한 Hermes checkout으로 지정하고(테스트 구현 시점의 commit) 해당 Hermes와 플러그인의 의존성이 설치된 Python 3.11 환경을 사용합니다.
+Native E2E만 실행하려면 `HERMES_CHECKOUT`을 `a428f5344f777ccafe389c79d5b09384abef1437`의 깨끗한 Hermes checkout으로 지정하고 해당 Hermes와 플러그인의 의존성이 설치된 Python 3.14.9 환경을 사용합니다.
 
 ```sh
 scratch=$(mktemp -d)
 TMPDIR="$scratch" TMP="$scratch" TEMP="$scratch" PYTHONPATH="$HERMES_CHECKOUT" \
   python tests/run.py --category e2e --require-native \
-  --native-sha caafe5389ae585ef77387a962aee05b1bcf17029
+  --native-sha a428f5344f777ccafe389c79d5b09384abef1437
 ```
 
 전체 인수 실행은 `--category e2e`를 빼고 필터 없이 수행합니다.

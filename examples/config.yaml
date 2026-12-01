@@ -9,6 +9,11 @@ max_rejections: 3
 response:
   enabled: false
   mode: observe
+# 지원되는 평문 reasoning 검사. advisory는 원문을 보존하고 strict는 위반 후보를 제거한다.
+# 지원 host·provider와 이미 송출된 스트림의 한계: ../docs/REASONING.md
+reasoning:
+  enabled: false
+  mode: advisory
 logging:
   # 감사 기록에 본문 발췌를 보관하지 않는다.
   excerpts: false

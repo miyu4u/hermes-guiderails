@@ -68,7 +68,16 @@ class ResponsePruningTests(unittest.TestCase):
         message = SimpleNamespace(provider_data={'codex_message_items': [split, safe, message_item('final', 'final')]})
         self.assertEqual(self.prune(message, engine=engine), ('removed', 2))
         self.assertEqual(message.provider_data['codex_message_items'], [safe])
-        self.assertEqual([call.args[0] for call in engine.inspect.call_args_list], ['금지', 'safe'])
+        self.assertEqual([call.args[0] for call in engine.inspect.call_args_list], ['금지'])
+
+    def test_matching_analysis_is_not_inspected_or_pruned_by_response_rules(self):
+        analysis = message_item('금지', 'analysis')
+        final = message_item('금지', 'final')
+        engine = Mock(inspect=Mock(return_value=[object()]))
+        message = SimpleNamespace(provider_data={'codex_message_items': [analysis, final]})
+        self.assertEqual(self.prune(message, engine=engine), ('removed', 1))
+        self.assertEqual(message.provider_data['codex_message_items'], [analysis])
+        engine.inspect.assert_not_called()
 
     def test_unknown_later_item_is_rejected_without_mutation(self):
         engine = Mock(inspect=Mock(return_value=[]))

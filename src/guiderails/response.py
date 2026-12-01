@@ -54,6 +54,9 @@ def prune_codex_messages(message, *, api_mode, engine, snapshot):
     for item in items:
         if not _plain_message(item):
             return 'unsupported', 0
+        if item.get('phase') == 'analysis':
+            retained.append(item)
+            continue
         # Multiple final message items can jointly form a violation. Remove the
         # entire final candidate, not just a matching delta/part within it.
         if item.get('phase') in FINAL_PHASES or engine.inspect(

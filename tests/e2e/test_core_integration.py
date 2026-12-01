@@ -105,7 +105,9 @@ class CoreIntegrationTests(unittest.TestCase):
             shutil.copytree(source / "src", target / "src",
                             ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"))
             (home / "config.yaml").write_text(
-                "plugins:\n  isolation: in_process\n  enabled: [guiderails]\nterminal:\n  backend: local\n",
+                "plugins:\n  isolation: in_process\n  enabled: [guiderails]\n"
+                "terminal:\n  backend: local\n"
+                "auxiliary:\n  title_generation:\n    enabled: false\n    model_upgrade_enabled: false\n",
                 encoding="utf-8")
             root = home / "guiderails"
             (root / "patterns").mkdir(parents=True)
@@ -464,7 +466,8 @@ class CoreIntegrationTests(unittest.TestCase):
 
             db = SessionDB(home / 'state.db')
             try:
-                with patch('hermes_cli.plugins._resolve_hook_callback_timeout', return_value=0.05), \
+                with patch('hermes_cli.plugins._resolve_hook_callback_timeout',
+                           side_effect=lambda: 5.0 if entered.is_set() else 0.05), \
                      patch.object(runtime, 'post_api_request', side_effect=delayed), \
                      self.agent([EventStream(replay_text_events('금', '지'))], session_db=db) as (agent, _):
                     try:

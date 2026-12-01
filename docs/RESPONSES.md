@@ -25,7 +25,7 @@
 
 ## 보존 대상과 미지원 데이터
 
-응답 기능은 알려진 평문 assistant message item(`output_text` part와 알려진 final/commentary phase)만 제거합니다. 도구 호출·결과, ID·순서, `reasoning`, signed reasoning details/content blocks, `codex_reasoning_items`, encrypted/opaque reasoning, 그 밖의 provider 필드는 보존합니다. 별도로 활성화한 reasoning 검사에는 해당 기능의 계약이 적용됩니다.
+응답 기능은 알려진 평문 assistant message item(`output_text` part와 알려진 final/commentary phase)만 제거합니다. `analysis` phase, 도구 호출·결과, ID·순서, `reasoning`, signed reasoning details/content blocks, `codex_reasoning_items`, encrypted/opaque reasoning, 그 밖의 provider 필드는 보존합니다. 별도로 활성화한 reasoning 검사에는 해당 기능의 계약이 적용됩니다.
 
 알 수 없는 item key·phase, 평문 외 part, 불변 dictionary/list, non-native 응답 carrier는 미지원으로 기록합니다. 임의 provider 데이터를 재귀 검색하거나 삭제하지 않습니다. 알 수 없는 필드, 도구 payload, reasoning, 과거 row, provider log, 원격 저장소에는 원문이 남을 수 있습니다. `not_present`는 알려진 후보 message item이 없는 상태를 나타냅니다.
 

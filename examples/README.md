@@ -31,6 +31,10 @@ Guiderails가 활성화된 테스트용 Hermes 프로필에 설정 파일과 필
 
 프로필에 `response: {enabled: true, mode: observe}`를 설정하고, `ko.avoid-vague-timing` 규칙의 `revision`을 올린 다음 `scopes: [artifact.text, assistant.text]`로 바꿉니다. 새 런타임에서 최종 응답에 `가능한 한 빨리 처리한다.`가 포함되면 원문을 전달하고 끝에 규칙 ID가 담긴 경고를 붙입니다. 도구 모드와 기존 파일 후보 검사는 그대로 유지됩니다. `response.mode: strict`는 고정 안내로 교체하고 지원 native Codex의 평문 replay 후보를 제거합니다. 이미 송출한 delta와 timeout/중단/길이 연장, 미지원 metadata는 별도 제한이 있습니다. [응답 계약](../docs/RESPONSES.md)을 확인하세요.
 
+### Reasoning
+
+프로필에 `reasoning: {enabled: true, mode: advisory}`를 설정하고 인자 선택자가 없는 `ko.avoid-vague-timing` 규칙의 revision을 올린 뒤 `scopes: [artifact.text, assistant.text, assistant.reasoning]`으로 지정합니다. 지원되는 평문 reasoning의 일치는 원문을 유지하면서 로그와 감사에 기록합니다. `mode: strict`는 지원되는 후보의 위반 평문을 제거합니다. 이미 송출된 delta는 회수하지 않으며 자동 재시도는 없습니다. 기본값은 비활성이고, 고정 Hermes 버전의 in-process OpenAI Chat Completions 경로만 지원합니다. Codex 및 서명·암호화 payload의 제한은 [reasoning 계약](../docs/REASONING.md)을 확인하세요. 도구 인자 선택자가 있는 규칙은 별도 ID로 만들어야 합니다.
+
 ### Notion 페이지 부분 편집
 
 Hermes의 MCP 서버 키가 `notion`이면 `ko.avoid-meaning-disclaimer`는 `mcp__notion__notion_create_pages`의 `/pages/*/content`와 `mcp__notion__notion_update_page`의 `/content`, `/new_str`, `/content_updates/*/new_str`를 검사합니다. Hermes는 서버가 제공하는 원본 이름 `notion-update-page`에 서버 네임스페이스를 붙입니다. 서버 키를 바꿨다면 규칙에도 Hermes에 등록된 전체 도구명을 사용합니다. 파일에 같은 패턴을 적용하려면 별도 ID의 `artifact.text` 규칙을 사용합니다.
