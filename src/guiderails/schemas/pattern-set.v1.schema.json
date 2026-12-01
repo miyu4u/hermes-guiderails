@@ -30,7 +30,7 @@
         "keep": {"type": "boolean", "default": true},
         "description": {"type": "string", "minLength": 1, "maxLength": 2048},
         "priority": {"type": "integer", "minimum": 0, "maximum": 1000},
-        "scopes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["assistant.text", "tool.arguments", "artifact.text", "tool.result"]}},
+        "scopes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["assistant.text", "assistant.reasoning", "tool.arguments", "artifact.text", "tool.result"]}},
         "argument": {"$ref": "#/$defs/argumentSelector"},
         "arguments": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/argumentSelector"}},
         "edit_policy": {"enum": ["introduced", "whole_result"]},

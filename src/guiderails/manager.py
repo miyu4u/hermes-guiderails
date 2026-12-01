@@ -275,9 +275,12 @@ class PatternManager:
         for rule in data['rules']:
             rule['enabled'] = False
         validated = RuleEngine.from_yaml(_document(data['rules']), limits=self.limits)
+        native_scopes = {'tool.arguments', 'artifact.text'}
+        if self.config.response_enabled:
+            native_scopes.add('assistant.text')
         warnings = tuple(
             'no_native_tool_scope:' + rule['id'] for rule in data['rules']
-            if not {'tool.arguments', 'artifact.text'}.intersection(rule['scopes'])
+            if not native_scopes.intersection(rule['scopes'])
         )
         draft = Draft(uuid.uuid4().hex, validated.digest, validated.snapshot.document, warnings)
         content = _json(asdict(draft)).encode('utf-8')

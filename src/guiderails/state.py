@@ -22,7 +22,7 @@ COUNTERS = ('match_count', 'detection_count', 'blocked_attempt_count', 'retry_co
             'preexisting_hit_count', 'inspection_error_count', 'unsupported_count')
 FIELDS = ('session_id', 'turn_id', 'operation_id', 'attempt_id', 'generation_id', 'unit_id', 'ruleset_digest',
           'surface', 'tool_name', 'field_path', 'decision', 'decision_rule_id', 'retries_used', 'latency_ms',
-          'partial', 'context_mode',
+          'partial', 'context_mode', 'response_stage', 'pruning_action', 'pruned_message_count',
           'display_action_requested', 'display_action_applied', 'displayed_chars', 'effect_state', 'error_code',
           'correction_of', 'receipt_ref', 'mode', 'retry_index', 'max_retries', 'remaining_retries',
           'cancellation_reason', 'max_blocks', 'session_blocks_used', 'session_bypassed')
@@ -249,6 +249,7 @@ class StateStore:
                 self._counter('preexisting_hit_count', sum(h.preexisting for h in selected), context, rule_id)
             attempt_key = stable_id(context.get('session_id'), context.get('turn_id'), context.get('operation_id'), attempt)
             if decision == 'blocked' or (not budgeted and self.mode == 'strict' and blocking
+                                         and not context.get('decision')
                                          and self._marker('blocked:' + attempt_key)):
                 self._counter('blocked_attempt_count', 1, context)
             return event_id, decision, budgeted

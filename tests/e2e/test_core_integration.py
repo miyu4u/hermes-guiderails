@@ -60,6 +60,15 @@ def text_events(*chunks):
     ]
 
 
+def replay_text_events(*chunks):
+    events = text_events(*chunks)
+    item = SimpleNamespace(type='message', role='assistant', id='message', phase='final_answer',
+                           status='completed', content=[SimpleNamespace(type='output_text', text=''.join(chunks))])
+    events.insert(-1, SimpleNamespace(type='response.output_item.done', output_index=0, item=item))
+    events[-1].response.output = [item]
+    return events
+
+
 def tool_events(name, arguments, call_id):
     return batch_events((name, arguments, call_id))
 
@@ -80,7 +89,7 @@ class CoreIntegrationTests(unittest.TestCase):
     def fixture(self, settings="", *, patterns=None):
         from hermes_constants import set_hermes_home_override, reset_hermes_home_override
         from hermes_cli.plugins import PluginManager
-        from tools import file_tools  # Register native file handlers independently of test order.
+        from tools import file_tools  # noqa: F401 - register native handlers regardless of test order
 
         sandbox = os.environ.get("HERMES_TEST_SANDBOX_HOME")
         if not sandbox or os.environ.get("HERMES_HOME") != sandbox or os.environ.get("HOME") != sandbox:
@@ -106,17 +115,24 @@ class CoreIntegrationTests(unittest.TestCase):
             manager = PluginManager(scope_key=str(home))
             try:
                 with patch("hermes_cli.plugins.get_bundled_plugins_dir", return_value=home / "empty-bundled"), \
-                     patch.object(manager, "_scan_entry_points", return_value=[]):
+                     patch.object(manager, "_scan_entry_points", return_value=[]), \
+                     patch("hermes_cli.plugins._delivery_manager", return_value=manager):
                     manager.discover_and_load()
-                callbacks = tuple(manager.iter_hook_callbacks("pre_tool_call"))
-                with patch("hermes_cli.plugins._delivery_manager", return_value=manager):
+                    callbacks = tuple(manager.iter_hook_callbacks("pre_tool_call"))
                     yield home, manager, callbacks[0].__self__
             finally:
-                manager.unload()
-                reset_hermes_home_override(token)
+                try:
+                    manager.unload()
+                finally:
+                    try:
+                        # 임시 profile 삭제 전에 native 비동기 로그와 열린 handler를 정리한다.
+                        from hermes_logging import release_profile_log_handlers
+                        release_profile_log_handlers(home)
+                    finally:
+                        reset_hermes_home_override(token)
 
     @contextmanager
-    def agent(self, streams, on_request=None):
+    def agent(self, streams, on_request=None, *, session_db=None):
         from run_agent import AIAgent
 
         requests = []
@@ -133,16 +149,22 @@ class CoreIntegrationTests(unittest.TestCase):
              patch("model_tools.check_toolset_requirements", return_value={}):
             agent = AIAgent(model="fixture-model", provider="openai-codex", api_mode="codex_responses",
                             base_url="https://fixture.invalid", api_key="fixture-token", quiet_mode=True,
-                            max_iterations=12, skip_context_files=True, skip_memory=True)
+                            max_iterations=12, skip_context_files=True, skip_memory=True, session_db=session_db)
             agent._create_request_openai_client = lambda *args, **kwargs: client
             agent._close_request_openai_client = lambda *args, **kwargs: None
             agent._cleanup_task_resources = lambda task_id: None
-            agent._persist_session = lambda messages, history=None: None
+            if session_db is None:
+                agent._persist_session = lambda messages, history=None: None
             agent._save_trajectory = lambda *args, **kwargs: None
-            yield agent, requests
+            try:
+                yield agent, requests
+            finally:
+                agent.close()
 
-    def test_response_stream_is_not_inspected(self):
-        with self.fixture() as (_, _, runtime):
+    def test_response_stream_is_not_inspected_by_default(self):
+        with self.fixture(patterns=document(rule(scopes=["assistant.text"]))) as (_, manager, runtime):
+            self.assertFalse(tuple(manager.iter_hook_callbacks("transform_llm_output")))
+            self.assertFalse(tuple(manager.iter_hook_callbacks("post_api_request")))
             stream = EventStream(text_events("앞 ", "금지", " 뒤"))
             with self.agent([stream]) as (agent, requests):
                 delivered = []
@@ -154,6 +176,354 @@ class CoreIntegrationTests(unittest.TestCase):
             self.assertEqual(len(requests), 1)
             self.assertTrue(stream.closed)
             self.assertEqual(runtime.manager.store.stats()["detection_count"], 0)
+
+    def test_advisory_response_filter_preserves_stream_and_stores_warning(self):
+        from hermes_state import SessionDB
+
+        with self.fixture(
+            "response: {enabled: true, mode: observe}\n",
+            patterns=document(rule(scopes=["assistant.text", "tool.arguments"])),
+        ) as (home, manager, runtime):
+            callback, = manager.iter_hook_callbacks("transform_llm_output")
+            self.assertIs(callback.__self__, runtime)
+            self.assertFalse(manager.holds_stream())
+            self.assertIsNone(callback("", session_id="blank", turn_id="empty"))
+            deltas = []
+            streams = [EventStream(text_events("앞 ", "금", "지 뒤")), EventStream(text_events("정상"))]
+            path = home / "state.db"
+            db = SessionDB(path)
+            try:
+                with self.agent(streams, session_db=db) as (agent, requests):
+                    agent.stream_delta_callback = deltas.append
+                    result = agent.run_conversation("첫 응답")
+                    first_deltas = "".join(deltas)
+                    deltas.clear()
+                    retry = agent.run_conversation("다음 응답", conversation_history=result["messages"])
+                    session = agent.session_id
+                self.assertEqual(len(requests), 2)
+            finally:
+                db.close()
+
+            original = "앞 금지 뒤"
+            expected = original + "\n\nGuiderails warning: this reply matched rule fixture.forbidden."
+            self.assertEqual(first_deltas, original)
+            self.assertEqual(result["final_response"], expected)
+            self.assertEqual(retry["final_response"], "정상")
+            self.assertEqual("".join(deltas), "정상")
+            reopened = SessionDB(path, read_only=True)
+            try:
+                rows = reopened.get_messages(session)
+                self.assertEqual([row["content"] for row in rows if row["role"] == "assistant"], [expected, "정상"])
+            finally:
+                reopened.close()
+            event, = runtime.manager.store.report(session_id=session)
+            self.assertEqual((event["surface"], event["rule_ids"]), ("assistant.text", ["fixture.forbidden"]))
+            self.assertEqual(event["decision"], "warned_allowed")
+            self.assertEqual(runtime.manager.store.stats(session_id=session)["blocked_attempt_count"], 0)
+            self.assertNotIn(original, runtime.manager.audit.path.read_text(encoding="utf-8"))
+
+    def test_response_filter_reloads_rules_without_registering_a_second_hook(self):
+        with self.fixture("mode: observe\nresponse: {enabled: true}\n") as (home, manager, runtime):
+            callback, = manager.iter_hook_callbacks("transform_llm_output")
+            self.assertIsNone(callback("금지", session_id="fixture", turn_id="tool-only"))
+            updated = dict(rule(scopes=["assistant.text"]), revision=2)
+            (home / "guiderails/patterns/fixture.yaml").write_text(document(updated), encoding="utf-8")
+            self.assertTrue(json.loads(runtime.manage("reload", []))["ok"])
+            self.assertEqual(tuple(manager.iter_hook_callbacks("transform_llm_output")), (callback,))
+            self.assertIn("fixture.forbidden", callback("금지", session_id="fixture", turn_id="response"))
+
+    def test_advisory_response_filter_preserves_reply_when_inspection_or_storage_fails(self):
+        from guiderails.engine import InspectionError
+        from guiderails.state import StorageError
+
+        with self.fixture(
+            "mode: observe\nresponse: {enabled: true}\n", patterns=document(rule(scopes=["assistant.text"]))
+        ) as (_, _, runtime):
+            store = runtime.manager.store
+            engine = runtime.manager.engine
+            for target, method, error in ((engine, "inspect", InspectionError("inspection_deadline")),
+                                          (store, "record_detection", StorageError("state_write_failed"))):
+                with self.subTest(method=method), patch.object(target, method, side_effect=error):
+                    stream = EventStream(text_events("금", "지"))
+                    with self.agent([stream]) as (agent, _):
+                        delivered = []
+                        agent.stream_delta_callback = delivered.append
+                        result = agent.run_conversation("응답")
+                    self.assertEqual("".join(delivered), "금지")
+                    self.assertEqual(result["final_response"], "금지")
+            self.assertEqual(store.stats()["detection_count"], 0)
+
+    def test_strict_response_prunes_replay_before_return_sqlite_and_first_followup(self):
+        from guiderails.response import STRICT_NOTICE
+        from hermes_state import SessionDB
+
+        with self.fixture('response: {enabled: true}\n',
+                          patterns=document(rule(scopes=['assistant.text']))) as (home, manager, runtime):
+            self.assertTrue(manager.holds_stream())
+            self.assertEqual(len(tuple(manager.iter_hook_callbacks('post_api_request'))), 1)
+            target = home / 'read.txt'
+            target.write_text('safe file', encoding='utf-8')
+            reasoning = SimpleNamespace(type='reasoning', id='rs-fixture', status='completed',
+                                        encrypted_content='opaque-fixture', summary=[])
+            final = SimpleNamespace(type='message', role='assistant', id='msg-final', status='completed',
+                                    phase='final_answer', content=[SimpleNamespace(type='output_text', text='앞 금지 뒤')])
+            events = text_events('앞 ', '금', '지 뒤')
+            events.insert(-1, SimpleNamespace(type='response.output_item.done', output_index=0, item=reasoning))
+            events.insert(-1, SimpleNamespace(type='response.output_item.done', output_index=1, item=final))
+            events[-1].response.output = [reasoning, final]
+            path = home / 'state.db'
+            db = SessionDB(path)
+            try:
+                streams = [EventStream(tool_events('read_file', {'path': str(target)}, 'read-1')), EventStream(events)]
+                with self.agent(streams, session_db=db) as (agent, requests):
+                    agent.valid_tool_names = {'read_file'}
+                    delivered = []
+                    agent.stream_delta_callback = delivered.append
+                    result = agent.run_conversation('첫 응답')
+                    session = agent.session_id
+                self.assertEqual(result['final_response'], STRICT_NOTICE)
+                self.assertNotIn('금지', json.dumps(result, ensure_ascii=False))
+                self.assertNotIn('금지', ''.join(chunk for chunk in delivered if isinstance(chunk, str)))
+                self.assertEqual(result.get('pre_transform_response'), None)
+                self.assertTrue(result['response_transformed'])
+                self.assertEqual(len(requests), 2)
+            finally:
+                db.close()
+
+            reopened = SessionDB(path)
+            try:
+                rows = reopened.get_messages(session)
+                history = reopened.get_messages_as_conversation(session)
+                self.assertNotIn('금지', json.dumps(rows, ensure_ascii=False))
+                self.assertNotIn('금지', json.dumps(history, ensure_ascii=False))
+                tail = history[-1]
+                self.assertEqual(tail['content'], STRICT_NOTICE)
+                self.assertFalse(tail.get('codex_message_items'))
+                self.assertEqual(tail['codex_reasoning_items'][0]['encrypted_content'], 'opaque-fixture')
+                with self.agent([EventStream(text_events('정상'))], session_db=reopened) as (agent, requests):
+                    agent.session_id = session
+                    followup = agent.run_conversation('후속 응답', conversation_history=history)
+                self.assertEqual(followup['final_response'], '정상')
+                self.assertEqual(len(requests), 1)
+                wire = requests[0]['input']
+                self.assertNotIn('금지', json.dumps(wire, ensure_ascii=False))
+                pairs = [(item['type'], item['call_id']) for item in wire
+                         if item.get('type') in ('function_call', 'function_call_output')]
+                self.assertEqual(pairs, [('function_call', 'read-1'), ('function_call_output', 'read-1')])
+                self.assertEqual([item['encrypted_content'] for item in wire if item.get('type') == 'reasoning'],
+                                 ['opaque-fixture'])
+            finally:
+                reopened.close()
+            events = runtime.manager.store.report(session_id=session)
+            pruning, detection = events
+            self.assertEqual((pruning['surface'], pruning['decision_rule_id'], pruning['pruning_action'],
+                              pruning['pruned_message_count']), ('assistant.text', 'fixture.forbidden', 'removed', 1))
+            self.assertEqual((detection['rule_ids'], detection['decision'], detection['display_action_applied']),
+                             (['fixture.forbidden'], 'replaced', 'replace'))
+            self.assertEqual(runtime.manager.store.stats(session_id=session)['blocked_attempt_count'], 0)
+            self.assertNotIn('금지', runtime.manager.audit.path.read_text(encoding='utf-8'))
+
+    def test_strict_response_normal_split_delta_is_unchanged(self):
+        with self.fixture('response: {enabled: true}\n',
+                          patterns=document(rule(scopes=['assistant.text']))) as (_, _, runtime):
+            with self.agent([EventStream(replay_text_events('정', '상'))]) as (agent, requests):
+                result = agent.run_conversation('응답')
+            self.assertEqual(result['final_response'], '정상')
+            self.assertEqual(result['messages'][-1]['codex_message_items'][0]['content'][0]['text'], '정상')
+            self.assertFalse(result.get('response_transformed'))
+            self.assertFalse(runtime.manager.store.report())
+            self.assertEqual(len(requests), 1)
+
+    def test_strict_pruning_failure_is_separate_from_successful_transform(self):
+        from guiderails.response import STRICT_NOTICE
+
+        with self.fixture('response: {enabled: true}\n',
+                          patterns=document(rule(scopes=['assistant.text']))) as (_, _, runtime):
+            with patch(f'{type(runtime).__module__}.prune_codex_messages', side_effect=RuntimeError('fixture')):
+                with self.agent([EventStream(replay_text_events('금', '지'))]) as (agent, _):
+                    result = agent.run_conversation('응답')
+            self.assertEqual(result['final_response'], STRICT_NOTICE)
+            self.assertIn('금지', json.dumps(result['messages'], ensure_ascii=False))
+            failure, detection = runtime.manager.store.report()
+            self.assertEqual((failure['response_stage'], failure['decision']), ('pruning', 'failed'))
+            self.assertEqual(detection['decision'], 'replaced')
+            self.assertFalse(any(event['pruning_action'] == 'removed' for event in (failure, detection)))
+
+    def test_reasoning_audit_error_does_not_skip_response_pruning(self):
+        from guiderails.response import STRICT_NOTICE
+
+        with self.fixture('response: {enabled: true}\nreasoning: {enabled: true}\n',
+                          patterns=document(rule(scopes=['assistant.text']))) as (_, manager, runtime):
+            self.assertEqual(len(tuple(manager.iter_hook_callbacks('post_api_request'))), 1)
+            store = runtime.manager.store
+            record_event = store.record_event
+
+            def record(kind, context, **kwargs):
+                if kind == 'reasoning_checked':
+                    raise OSError('fixture')
+                return record_event(kind, context, **kwargs)
+
+            with patch.object(store, 'record_event', side_effect=record), \
+                 self.assertLogs(type(runtime).__module__, level='WARNING') as warnings, \
+                 self.agent([EventStream(replay_text_events('금', '지'))]) as (agent, _):
+                result = agent.run_conversation('응답')
+            self.assertTrue(any('reasoning audit or processing failed' in line for line in warnings.output))
+            self.assertEqual(result['final_response'], STRICT_NOTICE)
+            self.assertNotIn('금지', json.dumps(result['messages'], ensure_ascii=False))
+            self.assertEqual([event['decision'] for event in store.report(session_id=agent.session_id)],
+                             ['removed', 'replaced'])
+
+    def test_strict_transform_failure_does_not_claim_replacement(self):
+        from guiderails.engine import InspectionError
+        from guiderails.state import StorageError
+
+        with self.fixture('response: {enabled: true}\n',
+                          patterns=document(rule(scopes=['assistant.text']))) as (_, _, runtime):
+            for target, method, error in ((runtime.manager.engine, 'inspect', InspectionError('inspection_deadline')),
+                                          (runtime.manager.store, 'record_detection', StorageError('state_write_failed'))):
+                with self.subTest(method=method), patch.object(target, method, side_effect=error):
+                    with self.agent([EventStream(text_events('금', '지'))]) as (agent, _):
+                        result = agent.run_conversation('응답')
+                    self.assertEqual(result['final_response'], '금지')
+                    self.assertFalse(result.get('response_transformed'))
+            self.assertTrue(all(event['decision'] != 'replaced' for event in runtime.manager.store.report()))
+            self.assertTrue(any(event['response_stage'] == 'transform' and event['decision'] == 'failed'
+                                for event in runtime.manager.store.report()))
+
+    def test_strict_unsupported_intake_still_replaces_final_body(self):
+        from agent.transports.types import NormalizedResponse
+        from guiderails.response import STRICT_NOTICE
+
+        with self.fixture('response: {enabled: true}\n',
+                          patterns=document(rule(scopes=['assistant.text']))) as (_, _, runtime):
+            for index, mode in enumerate(('chat_completions', 'codex_responses')):
+                with self.subTest(mode=mode):
+                    message = NormalizedResponse('금지', None, 'stop', provider_data={
+                        'codex_message_items': ({'type': 'opaque', 'text': '금지'},)})
+                    before = deepcopy(message)
+                    runtime.post_api_request(assistant_message=message, api_mode=mode, finish_reason='stop',
+                                             session_id='unsupported', turn_id=str(index))
+                    self.assertEqual(message, before)
+                    self.assertEqual(runtime.transform_response('금지', session_id='unsupported', turn_id=str(index)),
+                                     STRICT_NOTICE)
+            events = runtime.manager.store.report(session_id='unsupported')
+            self.assertEqual([event['pruning_action'] for event in events if event['response_stage'] == 'intake'],
+                             ['unsupported', 'unsupported'])
+            self.assertEqual([event['decision'] for event in events if event['response_stage'] == 'transform'],
+                             ['replaced', 'replaced'])
+
+    def test_strict_anchored_rule_prunes_native_visible_final_not_raw_think_text(self):
+        from guiderails.response import STRICT_NOTICE
+        from hermes_state import SessionDB
+
+        entry = rule(scopes=['assistant.text'], matcher={
+            'type': 'regex', 'pattern': '^금지$', 'flags': [], 'normalization': 'none'})
+        for chunks in (('<think>benign</think>', '금', '지'), ('  ', '금', '지  ')):
+            with self.subTest(chunks=chunks), self.fixture(
+                    'response: {enabled: true}\n', patterns=document(entry)) as (home, _, runtime):
+                db = SessionDB(home / 'state.db')
+                try:
+                    with self.agent([EventStream(replay_text_events(*chunks))], session_db=db) as (agent, _):
+                        result = agent.run_conversation('첫 응답')
+                        session = agent.session_id
+                    self.assertEqual(result['final_response'], STRICT_NOTICE)
+                    self.assertNotIn('금지', json.dumps(result, ensure_ascii=False))
+                finally:
+                    db.close()
+                db = SessionDB(home / 'state.db')
+                try:
+                    history = db.get_messages_as_conversation(session)
+                    self.assertNotIn('금지', json.dumps(history, ensure_ascii=False))
+                    with self.agent([EventStream(text_events('정상'))], session_db=db) as (agent, requests):
+                        agent.session_id = session
+                        agent.run_conversation('후속 응답', conversation_history=history)
+                    self.assertNotIn('금지', json.dumps(requests[0]['input'], ensure_ascii=False))
+                finally:
+                    db.close()
+                pruning, detection = runtime.manager.store.report(session_id=session)
+                self.assertEqual(pruning['pruning_action'], 'removed')
+                self.assertEqual(detection['decision'], 'replaced')
+
+    def test_native_intake_timeout_late_local_pruning_is_not_durable_removal(self):
+        from guiderails.response import STRICT_NOTICE
+        from hermes_state import SessionDB
+
+        with self.fixture('response: {enabled: true}\n',
+                          patterns=document(rule(scopes=['assistant.text']))) as (home, manager, runtime):
+            entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+            intake = runtime.post_api_request
+
+            def delayed(**metadata):
+                entered.set()
+                try:
+                    if not release.wait(10):
+                        raise RuntimeError('fixture release missing')
+                    intake(**metadata)
+                finally:
+                    finished.set()
+
+            db = SessionDB(home / 'state.db')
+            try:
+                with patch('hermes_cli.plugins._resolve_hook_callback_timeout', return_value=0.05), \
+                     patch.object(runtime, 'post_api_request', side_effect=delayed), \
+                     self.agent([EventStream(replay_text_events('금', '지'))], session_db=db) as (agent, _):
+                    try:
+                        result = agent.run_conversation('첫 응답')
+                        session = agent.session_id
+                        self.assertTrue(entered.is_set())
+                        self.assertFalse(finished.is_set())
+                        self.assertEqual(result['final_response'], STRICT_NOTICE)
+                        self.assertIn('금지', json.dumps(result['messages'], ensure_ascii=False))
+                    finally:
+                        release.set()
+                        self.assertTrue(finished.wait(10))
+            finally:
+                release.set()
+                db.close()
+            reopened = SessionDB(home / 'state.db')
+            try:
+                history = reopened.get_messages_as_conversation(session)
+                self.assertIn('금지', json.dumps(history, ensure_ascii=False))
+                with self.agent([EventStream(text_events('정상'))], session_db=reopened) as (agent, requests):
+                    agent.session_id = session
+                    agent.run_conversation('후속 응답', conversation_history=history)
+                self.assertIn('금지', json.dumps(requests[0]['input'], ensure_ascii=False))
+            finally:
+                reopened.close()
+            events = runtime.manager.store.report(session_id=session)
+            local, = [event for event in events if event['response_stage'] == 'intake']
+            self.assertEqual((local['pruning_action'], local['effect_state']), ('removed', 'local_mutation_only'))
+
+    def test_strict_native_intake_preserves_signed_and_opaque_reasoning(self):
+        from agent.transports.types import NormalizedResponse
+
+        with self.fixture('response: {enabled: true}\n',
+                          patterns=document(rule(scopes=['assistant.text']))) as (_, manager, runtime):
+            signed = [{'type': 'thinking', 'thinking': '금지', 'signature': 'signed-fixture'}]
+            opaque = [{'type': 'reasoning', 'encrypted_content': 'opaque-fixture', 'id': 'rs-fixture'}]
+            data = {'codex_message_items': [{'type': 'message', 'role': 'assistant', 'content': [
+                {'type': 'output_text', 'text': '금지'}]}], 'reasoning_details': signed,
+                'codex_reasoning_items': opaque, 'anthropic_content_blocks': signed}
+            message = NormalizedResponse('금지', None, 'stop', reasoning='금지', provider_data=data)
+            callback, = manager.iter_hook_callbacks('post_api_request')
+            callback(assistant_message=message, api_mode='codex_responses', finish_reason='stop')
+            self.assertEqual(message.codex_message_items, [])
+            self.assertIs(message.reasoning_details, signed)
+            self.assertIs(message.anthropic_content_blocks, signed)
+            self.assertIs(message.codex_reasoning_items, opaque)
+            self.assertEqual(message.reasoning, '금지')
+            event, = runtime.manager.store.report()
+            self.assertEqual(event['pruning_action'], 'removed')
+
+    def test_strict_intake_skips_tool_and_length_candidates(self):
+        from agent.transports.types import NormalizedResponse
+
+        with self.fixture('response: {enabled: true}\n',
+                          patterns=document(rule(scopes=['assistant.text']))) as (_, _, runtime):
+            for reason, calls in (('length', None), ('tool_calls', [object()]), ('stop', [object()])):
+                message = NormalizedResponse('금지', calls, reason, provider_data={'codex_message_items': []})
+                runtime.post_api_request(assistant_message=message, api_mode='codex_responses', finish_reason=reason)
+            self.assertFalse(runtime.manager.store.report())
 
     def test_rejection_budget_across_real_turns_and_requests(self):
         from tools.registry import registry

@@ -15,6 +15,7 @@ MAX_CONFIG_BYTES = 64 * 1024
 DEFAULTS = {
     'schema_version': 1, 'mode': 'strict', 'effect_policy': 'pattern', 'context_mode': 'discard',
     'max_rejections': 3,
+    'response': {'enabled': False, 'mode': None},
     'display': {'on_interrupt': 'mark'},
     'retry': {'max_retries': 3, 'max_turn_retries': 6, 'max_session_blocks': 3,
               'max_elapsed_seconds': 120},
@@ -24,6 +25,7 @@ DEFAULTS = {
     'logging': {'rotate_bytes': 10485760, 'rotate_utc_daily': True, 'retention_days': 30,
                 'max_archive_bytes': 209715200, 'excerpts': False, 'max_outbox': 10000,
                 'excerpt_chars': 160, 'excerpt_retention_days': 1},
+    'reasoning': {'enabled': False, 'mode': 'advisory'},
     'semantic': {'enabled': False},
     'guidance_templates': {},
 }
@@ -42,6 +44,7 @@ CONFIG_SCHEMA = object_schema({
     'mode': {'enum': ['strict', 'observe']},
     'effect_policy': {'enum': ['pattern', 'verified']},
     'max_rejections': {'type': 'integer', 'minimum': 0},
+    'response': object_schema({'enabled': {'type': 'boolean'}, 'mode': {'enum': ['strict', 'observe']}}),
     'context_mode': {'enum': ['discard', 'keep']},
     'display': object_schema({'on_interrupt': {'enum': ['mark', 'retract']}}),
     'retry': object_schema({'max_retries': {'type': 'integer', 'minimum': 0, 'maximum': 100},
@@ -57,6 +60,7 @@ CONFIG_SCHEMA = object_schema({
                               'excerpts': {'type': 'boolean'},
                               'max_outbox': {'type': 'integer', 'minimum': 2, 'maximum': 1000000},
                               'excerpt_chars': positive_integer(1024), 'excerpt_retention_days': positive_integer(30)}),
+    'reasoning': object_schema({'enabled': {'type': 'boolean'}, 'mode': {'enum': ['advisory', 'strict']}}),
     'semantic': object_schema({'enabled': {'const': False}}),
     # Invalid overrides fall back individually instead of rejecting the profile.
     'guidance_templates': {},
@@ -94,9 +98,10 @@ class RuntimeConfig:
                     merged[key].update(setting)
                 else:
                     merged[key] = setting
-            return cls(json.dumps(merged, allow_nan=False, sort_keys=True))
+            document = json.dumps(merged, allow_nan=False, sort_keys=True)
         except (jsonschema.ValidationError, ValueError) as exc:
             raise PatternError('invalid_runtime_config') from exc
+        return cls(document)
 
     def as_dict(self):
         return json.loads(self.document)
@@ -121,6 +126,18 @@ class RuntimeConfig:
     @property
     def max_rejections(self):
         return self.as_dict()['max_rejections']
+
+    @property
+    def reasoning(self):
+        return self.as_dict()['reasoning']
+
+    @property
+    def response_enabled(self):
+        return self.as_dict()['response']['enabled']
+
+    @property
+    def response_mode(self):
+        return self.as_dict()['response']['mode'] or self.mode
 
     @property
     def context_mode(self):

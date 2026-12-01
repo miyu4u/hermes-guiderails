@@ -18,10 +18,30 @@ class ConfigTests(unittest.TestCase):
     def test_defaults_and_explicit_settings(self):
         config = RuntimeConfig.from_yaml('schema_version: 1')
         self.assertEqual((config.mode, config.effect_policy), ('strict', 'pattern'))
+        self.assertFalse(config.response_enabled)
         self.assertEqual(config.limits.regex_timeout_ms, 20)
         self.assertEqual(config.as_dict()['logging']['excerpt_retention_days'], 1)
         config = RuntimeConfig.from_yaml('schema_version: 1\nmode: observe\neffect_policy: verified')
         self.assertEqual((config.mode, config.effect_policy), ('observe', 'verified'))
+
+    def test_response_enablement_requires_a_boolean(self):
+        config = RuntimeConfig.from_yaml('schema_version: 1\nresponse: {enabled: true, mode: observe}')
+        self.assertTrue(config.response_enabled)
+        self.assertEqual(config.mode, 'strict')
+        self.assertTrue(RuntimeConfig.from_yaml('schema_version: 1\nmode: observe\nresponse: {enabled: true}').response_enabled)
+        for setting in ('{enabled: "true"}', '{enabled: 1}', '{enabled: null}', '{scope: assistant.text}'):
+            with self.subTest(setting=setting), self.assertRaises(PatternError):
+                RuntimeConfig.from_yaml(f'schema_version: 1\nresponse: {setting}')
+
+    def test_response_mode_inherits_or_overrides_profile_mode(self):
+        for text, mode in (('response: {enabled: true}', 'strict'),
+                           ('mode: observe\nresponse: {enabled: true, mode: strict}', 'strict'),
+                           ('mode: observe\nresponse: {enabled: true}', 'observe'),
+                           ('response: {enabled: true, mode: observe}', 'observe')):
+            with self.subTest(text=text):
+                config = RuntimeConfig.from_yaml('schema_version: 1\n' + text)
+                self.assertTrue(config.response_enabled)
+                self.assertEqual(config.response_mode, mode)
 
     def test_invalid_and_unbounded_configuration_is_rejected(self):
         for text in ('schema_version: 2', 'schema_version: 1\nunknown: 3',

@@ -20,8 +20,10 @@ from .engine import InspectionError, RESOURCE_LIMITS
 from .guidance import DEFAULT_GUIDANCE
 from .host import local_file_context
 from .manager import PatternManager
+from .response import RESPONSE_SCOPE, STRICT_NOTICE, prune_codex_messages, visible_response_text
+from .reasoning import SCOPE as REASONING_SCOPE, host_status, inspect_reasoning
 from .rules import PatternError
-from .state import StorageError
+from .state import StorageError, utc_now
 from .tool_gate import ToolGate, read_only_call
 
 logger = logging.getLogger(__name__)
@@ -88,6 +90,7 @@ class PluginRuntime:
         self._closed = False
         self._lock = threading.RLock()
         self._continuation = ModelContinuation()
+        self._reasoning_support = None
         self._announcer = Announcer(
             [InkTranscriptChannel(ctx, home=self.home), PostMessageChannel(ctx)] if channels is None else channels,
             is_active=lambda: not self._closed and self._scope_matches(),
@@ -126,6 +129,155 @@ class PluginRuntime:
         if not self._scope_matches():
             self._authority = object()
             raise PatternError('profile_scope_mismatch')
+
+    def register_response_hook(self):
+        try:
+            config = RuntimeConfig.from_profile(self.home / 'guiderails')
+        except PatternError as exc:
+            logger.warning('Guiderails could not load profile settings: %s', _error_code(exc))
+            return
+        if not config.response_enabled and not config.reasoning['enabled']:
+            return
+        self._config = config
+        strict = config.response_enabled and config.response_mode == 'strict'
+        if config.response_enabled:
+            self.ctx.register_hook('transform_llm_output', self.transform_response, hold_stream=strict)
+        if config.reasoning['enabled']:
+            self._reasoning_support = host_status()
+            self.ctx.register_hook('on_stream_delta', self.observe_reasoning_delta)
+        if strict or config.reasoning['enabled']:
+            self.ctx.register_hook('post_api_request', self._post_api_request_dispatch)
+
+    def _post_api_request_dispatch(self, **metadata):
+        if self._config.reasoning['enabled']:
+            self.inspect_response_reasoning(**metadata)
+        if self._config.response_enabled and self._config.response_mode == 'strict':
+            self.post_api_request(**metadata)
+
+    def observe_reasoning_delta(self, *, kind='', delta='', session_id='', turn_id='', **_metadata):
+        if kind != 'reasoning' or not delta:
+            return
+        try:
+            with self._lock:
+                self.manager.store.record_event('reasoning_stream_observed', {
+                    'session_id': session_id, 'turn_id': turn_id, 'surface': REASONING_SCOPE,
+                    'decision': 'already_emitted', 'display_action_applied': 'not_retracted',
+                    'displayed_chars': len(delta), 'timestamp_utc': utc_now(),
+                })
+        except Exception as exc:
+            logger.warning('Guiderails reasoning stream audit failed: %s', _error_code(exc))
+
+    def inspect_response_reasoning(self, *, assistant_message=None, session_id='', turn_id='',
+                                   api_request_id='', provider='', api_mode='', model='', base_url='', **_metadata):
+        try:
+            with self._lock:
+                manager = self.manager
+                config = manager.config.reasoning
+                if not config['enabled']:
+                    return
+                result = inspect_reasoning(
+                    manager.engine, assistant_message, mode=config['mode'], support=self._reasoning_support,
+                    provider=provider, api_mode=api_mode, model=model, base_url=base_url,
+                )
+                context = dict(session_id=session_id, turn_id=turn_id,
+                               unit_id=api_request_id or uuid4().hex, operation_id=api_request_id,
+                               surface=REASONING_SCOPE, field_path=','.join(result.fields),
+                               ruleset_digest=manager.engine.snapshot.digest, mode=config['mode'],
+                               decision=result.status, effect_state=result.status,
+                               display_action_applied='not_retracted', timestamp_utc=utc_now())
+                if result.status == 'warned_allowed':
+                    logger.warning('Guiderails reasoning advisory: rules=%s fields=%s',
+                                   ','.join(dict.fromkeys(hit.rule_id for hit in result.hits)),
+                                   ','.join(result.fields))
+                elif result.status in ('inspection_failed', 'action_failed'):
+                    logger.warning('Guiderails reasoning processing: %s', result.status)
+                if result.hits:
+                    context['decision_rule_id'] = result.hits[0].rule_id
+                    manager.store.record_detection(context, result.hits)
+                else:
+                    manager.store.record_event('reasoning_checked', context)
+        except Exception as exc:
+            logger.warning('Guiderails reasoning audit or processing failed: %s', _error_code(exc))
+
+    def _response_failure(self, *, session_id, turn_id, stage):
+        logger.warning('Guiderails response %s could not complete', stage)
+        try:
+            self.manager.store.record_event('inspection_error', {
+                'session_id': session_id, 'turn_id': turn_id, 'surface': RESPONSE_SCOPE,
+                'response_stage': stage, 'decision': 'failed', 'error_code': 'response_processing_failed',
+                'mode': self.manager.config.response_mode, 'timestamp_utc': utc_now()})
+            self.manager.audit.flush()
+        except Exception:
+            logger.warning('Guiderails response failure audit unavailable')
+
+    def post_api_request(self, *, assistant_message=None, api_mode='', finish_reason='',
+                         session_id='', turn_id='', api_request_id='', **_metadata):
+        # This is not a reply transform: only the native mutable replay carrier is
+        # pruned here. Incomplete responses and tool-bearing steps are out of scope.
+        try:
+            with self._lock:
+                manager = self.manager
+                if finish_reason != 'stop' or getattr(assistant_message, 'tool_calls', None):
+                    return
+                text = getattr(assistant_message, 'content', None)
+                if not isinstance(text, str) or not text:
+                    return
+                engine, snapshot = manager.engine, manager.engine.snapshot
+                # Finalization strips hidden think/tool XML and surrounding
+                # whitespace before transform; anchored rules must see that same text.
+                hits = engine.inspect(visible_response_text(text), scope=RESPONSE_SCOPE, snapshot=snapshot, first=True)
+                if not hits:
+                    return
+                action, removed = prune_codex_messages(
+                    assistant_message, api_mode=api_mode, engine=engine, snapshot=snapshot)
+                manager.store.record_event('response_pruning', {
+                    'session_id': session_id, 'turn_id': turn_id, 'attempt_id': api_request_id,
+                    'surface': RESPONSE_SCOPE, 'response_stage': 'intake', 'ruleset_digest': snapshot.digest,
+                    'decision_rule_id': hits[0].rule_id, 'decision': action, 'pruning_action': action,
+                    'pruned_message_count': removed, 'effect_state': 'local_mutation_only',
+                    'mode': manager.config.response_mode, 'timestamp_utc': utc_now()})
+                manager.audit.flush()
+        except Exception:
+            self._response_failure(session_id=session_id, turn_id=turn_id, stage='pruning')
+
+    def transform_response(self, response_text, *, session_id='', turn_id='', **_metadata):
+        if not response_text:
+            return None
+        try:
+            with self._lock:
+                manager = self.manager
+                engine = manager.engine
+                snapshot = engine.snapshot
+            hits = engine.inspect(response_text, scope=RESPONSE_SCOPE, snapshot=snapshot, first=True)
+            if not hits:
+                return None
+            rule_id = hits[0].rule_id
+            strict = manager.config.response_mode == 'strict'
+            context = dict(session_id=session_id, turn_id=turn_id, unit_id=RESPONSE_SCOPE if turn_id else uuid4().hex,
+                           surface=RESPONSE_SCOPE, ruleset_digest=snapshot.digest, decision_rule_id=rule_id,
+                           response_stage='transform', mode=manager.config.response_mode,
+                           display_action_requested='replace' if strict else 'warn',
+                           display_action_applied='replace' if strict else 'warn',
+                           decision='replaced' if strict else 'warned_allowed', timestamp_utc=utc_now())
+            with self._lock:
+                self._check_scope()
+                try:
+                    manager.store.record_detection(context, hits)
+                except StorageError as exc:
+                    if str(exc) != 'outbox_limit':
+                        raise
+                    manager.audit.flush()
+                    manager.store.record_detection(context, hits)
+                try:
+                    manager.audit.flush()
+                except Exception:
+                    logger.warning('Guiderails audit export pending')
+        except Exception:
+            self._response_failure(session_id=session_id, turn_id=turn_id, stage='transform')
+            return None
+        if strict:
+            return STRICT_NOTICE
+        return f'{response_text}\n\nGuiderails warning: this reply matched rule {rule_id}.'
 
     def pre_tool_call(self, tool_name, args, **metadata):
         try:
@@ -342,6 +494,7 @@ def register(ctx, *, home=None, current_home=None, file_context=None, channels=N
         current_home = get_hermes_home
     runtime = PluginRuntime(ctx, home=current_home() if home is None else home,
                             current_home=current_home, file_context=file_context, channels=channels)
+    runtime.register_response_hook()
     ctx.register_hook('pre_tool_call', runtime.pre_tool_call)
     ctx.register_middleware('llm_request', runtime.llm_request)
     ctx.register_command('guiderails', runtime.command, description='패턴 초안·승인·검사·감지 기록',
