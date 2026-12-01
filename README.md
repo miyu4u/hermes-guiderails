@@ -80,7 +80,16 @@ For example, replace `console.log('동기화 완료')` with the project's `logge
 
 - `artifact.text` inspects supported file candidates. Use absolute or `~/` paths for local writes and edits.
 - `tool.arguments` inspects the arguments passed to a tool. For remote tools and tools that produce dynamic output, write rules against the arguments Hermes receives before execution. An `arguments` list can select tool names and paths such as `/pages/*/content`; audit entries record concrete paths such as `/pages/1/content`.
+- `assistant.text` inspects the assembled final reply when the profile enables `response`. Choose `mode: observe` for a warning or `mode: strict` for a fixed replacement notice. Add it to a rule's `scopes` to reuse the same matcher. Rules with tool argument selectors remain tool-only.
 - `/guiderails propose <request>` creates an inactive rule draft. Review it, then use `/guiderails approve <draft_id> <digest>` to activate it.
+
+### Final reply inspection
+
+Reply inspection is off by default. `response.mode` inherits the profile's `mode` when omitted. Set it to `observe` to enable advisory replies while keeping tools in `strict`.
+
+- Advisory (`observe`) streams the original text and appends a warning with the rule ID. Strict (`strict`) requests held delivery and replaces a matching final reply with `This reply was withheld because it violated a Guiderails rule.` Neither mode charges a tool rejection or stores reply excerpts. Inspection or decision-storage failure leaves the reply unchanged.
+- On the verified native Codex Responses path, strict intake also removes the final candidate's plain `codex_message_items` before persistence. It preserves tool calls/results and signed/opaque reasoning. Unsupported or failed pruning is recorded separately from the final-body replacement; this is not a general provider-data deletion guarantee.
+- Audits identify `assistant.text`, the rule ID, the transform action, and a separate pruning outcome. Pruning 감사는 로컬 변경 결과를 기록하며, durable 결과는 반환·SQLite 재열람·후속 요청으로 확인합니다. Native callback은 timeout 후 저장이 끝난 시점에 완료될 수 있습니다. Already emitted deltas cannot be recalled. Interrupts, length continuations, bypass runtimes, unknown/immutable metadata and other providers are outside the replay-removal guarantee. See [response contract and exact-SHA validation](docs/RESPONSES.md).
 
 ### Blocking and correction guidance
 
@@ -96,7 +105,7 @@ SQLite stores detections and decisions together. If a JSONL export fails, the ev
 
 ## Installation
 
-Use Linux or macOS with [Hermes Agent](https://github.com/NousResearch/hermes-agent) installed. The native test target is Hermes `caafe5389ae585ef77387a962aee05b1bcf17029` on Python 3.11. The Hermes plugin ID is `guiderails`.
+Use Linux or macOS with [Hermes Agent](https://github.com/NousResearch/hermes-agent) installed. The native response test target is Hermes `a428f5344f777ccafe389c79d5b09384abef1437` on Python 3.14.9. The Hermes plugin ID is `guiderails`.
 
 **Copyable agent handoff**
 
@@ -176,3 +185,7 @@ This project was inspired by omp's [ttsr](https://omp.sh/docs/ttsr). It's a grea
 ## License
 
 [MIT](LICENSE)
+
+## Reasoning
+
+[Reasoning 검사와 지원표](docs/REASONING.md)에서 기본 비활성 설정, 고정 Hermes 계약, 평문 후보 제거와 스트리밍 경계를 확인할 수 있습니다.

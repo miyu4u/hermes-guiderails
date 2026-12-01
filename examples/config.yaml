@@ -3,6 +3,12 @@ schema_version: 1
 mode: strict
 effect_policy: pattern
 max_rejections: 3
+# 최종 응답 검사: enabled를 true로 바꾸고 scopes에 assistant.text를 추가한다.
+# observe는 경고, strict는 고정 안내 교체와 지원 Codex 평문 replay pruning을 요청한다.
+# 제한 범위와 native timeout/durable 구분: ../docs/RESPONSES.md
+response:
+  enabled: false
+  mode: observe
 logging:
   # 감사 기록에 본문 발췌를 보관하지 않는다.
   excerpts: false

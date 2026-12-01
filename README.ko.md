@@ -82,6 +82,14 @@ Submit the corrected call in the same turn or continue with independent read ope
 - `tool.arguments`는 도구로 전달되는 인자를 검사합니다. 원격 도구와 동적 산출물을 만드는 도구의 규칙은 Hermes가 실행 전에 받는 인자를 기준으로 작성합니다. `arguments` 목록에서 도구 이름과 `/pages/*/content` 같은 인자 경로를 선택할 수 있습니다. 감사 기록에는 `/pages/1/content`처럼 실제로 일치한 경로가 남습니다.
 - `/guiderails propose <요청>`으로 비활성 규칙 초안을 만들 수 있습니다. 검토한 초안은 `/guiderails approve <draft_id> <digest>`로 활성화합니다.
 
+### 최종 응답 검사
+
+프로필에 `response: {enabled: true, mode: observe}`를 설정하고 규칙의 `scopes`에 `assistant.text`를 추가합니다. 인자 선택자가 있는 규칙은 도구에만 적용합니다. 응답 검사는 기본값이 비활성이며, `response.mode`를 생략하면 프로필의 `mode`를 따릅니다. `response.mode: observe`를 명시하면 도구를 `strict`로 유지할 수 있습니다.
+
+- Advisory(`observe`)는 원문을 스트리밍하고 최종 응답 끝에 규칙 ID 경고를 붙입니다. Strict(`strict`)는 스트림 보류를 요청하고 최종 위반 본문을 `This reply was withheld because it violated a Guiderails rule.`로 교체합니다. 응답 발췌를 감사에 남기거나 도구 거절 한도를 차감하지 않습니다. 검사 또는 판정 저장에 실패하면 원문을 유지합니다.
+- 검증된 native Codex Responses 경로에서는 strict intake가 최종 위반 후보의 평문 `codex_message_items`도 저장 전에 제거합니다. 도구 호출·결과 및 signed/opaque reasoning은 보존합니다. 미지원·실패 pruning은 최종 본문 교체와 따로 기록하며, 모든 provider 데이터의 원문 삭제를 보장하지 않습니다.
+- 감사에는 `assistant.text`, 규칙 ID, 본문 조치와 별도 pruning 결과를 남깁니다. Pruning 감사는 로컬 변경 결과를 기록하며, durable 결과는 반환·SQLite 재열람·후속 요청으로 확인합니다. native 훅이 timeout되면 저장 뒤 늦게 완료될 수 있습니다. 이미 송출한 delta는 회수하지 못합니다. 중단·길이 연장·우회 런타임·알 수 없거나 불변인 metadata·다른 provider는 재생 사본 제거 보장 범위가 아닙니다. [응답 계약과 정확한 SHA 검증](docs/RESPONSES.md)을 참고하세요.
+
 ### 차단과 교정 안내
 
 - `strict` 모드는 세션마다 규칙별로 `max_rejections`회(기본 3회)까지 일치한 호출을 차단합니다. 한도에 도달하면 경고를 붙이고 호출을 진행합니다. `0`으로 설정하면 첫 일치부터 경고만 붙입니다.
@@ -178,3 +186,7 @@ hermes --profile "$profile" plugins list --user
 ## 라이선스
 
 [MIT](LICENSE)
+
+## Reasoning
+
+[Reasoning 검사와 지원표](docs/REASONING.md)에서 기본 비활성 설정, 고정 Hermes 계약, 평문 후보 제거와 스트리밍 경계를 확인할 수 있습니다.

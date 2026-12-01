@@ -19,6 +19,8 @@
   - 반환값 `None`은 통과를, `{"action": "block", "message": "…"}`은 도구 핸들러 실행 전 차단을 뜻합니다.
 - `llm_request` 요청 미들웨어: Hermes가 모델 요청과 세션·요청 식별자, 요청 형식(`api_mode`), 턴 식별자를 전달합니다.
   - 변경할 내용이 없으면 `None`, 변경이 있으면 `request`와 `source: guiderails`를 담은 객체를 반환합니다.
+- `transform_llm_output` 최종 응답 훅: `response.enabled`를 켠 프로필에서 한 번 등록합니다. `assistant.text` 일치 시 observe는 규칙 ID 경고를 붙이고 strict는 `hold_stream=True`를 요청해 고정 안내로 교체합니다. 빈 본문·불일치·검사/판정 저장 실패에는 `None`을 반환합니다.
+- `post_api_request` intake 훅: strict 응답 경로에서는 native 최종 후보를 검사해 지원 Codex의 평문 `codex_message_items`를 저장 전에 선별 제거합니다. 본문 변환과 pruning 감사는 별개입니다. `removed`도 `effect_state: local_mutation_only`이며 native timeout 후 늦은 변경은 이미 저장된 사본을 제거하지 못합니다. 정확한 계약·제외 범위는 [RESPONSES.md](RESPONSES.md)를 따릅니다.
 
 ### File Schemas
 
@@ -38,6 +40,7 @@
 | --- | --- |
 | `mode`, `effect_policy` | `strict`, `pattern` |
 | `max_rejections` | `3`. 0 이상의 정수이며 `0`이면 첫 감지부터 경고 후 통과 |
+| `response.enabled`, `response.mode` | `false`, 프로필 모드 상속. `observe`는 최종 응답 경고, `strict`는 고정 안내 교체와 지원 native Codex 평문 replay pruning을 요청합니다. |
 | `limits` | 후보 1 MiB, 규칙 1,000개, 패턴 4,096자, 매치 10,000개, 정규식 20 ms, 검사 1,000 ms, 컴파일 2초, 변경 비교 1,000 ms |
 | `logging` | outbox 10,000개(최솟값 2), JSONL 10 MiB 또는 UTC 날짜 기준 회전, 보관 30일·회전본 최대 200 MiB. 발췌 기본 꺼짐; 사용 시 기본 160자·1일 |
 | `guidance_templates` | 항목별 선택 설정. 기본값은 [내장 영어 문구](../src/guiderails/guidance.py)입니다. |
@@ -57,7 +60,8 @@
 
 ### Inspection Scope and Boundaries
 
-- 활성 검사 범위는 도구 인자의 `tool.arguments`와 지원되는 로컬 파일 후보의 `artifact.text`입니다. `assistant.text`와 `tool.result`는 스키마에서 받는 값이며 활성 검사 지점이 없습니다.
+- 활성 검사 범위는 `tool.arguments`, 지원되는 로컬 파일 후보의 `artifact.text`, 그리고 켠 프로필에서의 최종 `assistant.text`입니다. 분할 delta는 최종 답변으로 조립된 뒤 검사합니다. `tool.result`, reasoning 및 중간 진행 출력은 검사하지 않습니다.
+- 최종 응답은 기존 판정 엔진을 사용합니다. 감사에 `surface: assistant.text`, 규칙 ID·위치, `decision: warned_allowed` 또는 `replaced`, `display_action_applied: warn` 또는 `replace`를 남깁니다. Intake는 별도 `response_pruning`에 `pruning_action: removed/not_present/unsupported`와 제거 수를 기록하고 실패는 `inspection_error`로 구분합니다. 응답 본문 발췌를 저장하지 않고 도구 거절 장부를 쓰지 않습니다. 여러 변환 훅이 등록되면 Hermes는 첫 비어 있지 않은 결과를 사용하므로 로컬 조치 감사만으로 최종 전달이나 durable 제거를 확인할 수 없습니다.
 - 일반 도구와 MCP 도구는 Hermes가 전달한 인자의 문자열 값을 검사합니다. 인자 선택자를 지정하면 해당 도구명과 경로를 적용하고 감사 위치에는 실제 배열 인덱스를 남깁니다. 객체 키 자체나 원격 서비스가 저장한 결과는 검사하지 않습니다.
 - 로컬 `write_file`, `edit`, `edit_file`, `patch`의 지원 형식에서는 쓰기·정확 교체·지원되는 v4a 패치의 변경 후 후보를 계산합니다. 실행 전 게이트는 변경 후 파일 후보 전체를 검사하므로 `introduced`를 지정해도 이전부터 남아 있는 표현을 감지할 수 있습니다. 대체 문자열만 검사하려면 해당 인자에 선택자를 지정합니다.
 - 네이티브 런타임에서 확인 가능한 절대 경로와 `~/` 경로를 검사합니다. 상대 경로 기준이나 로컬 백엔드를 확인할 수 없으면 Hermes가 호출을 계속 처리합니다. 검사 결과 교체 위치가 모호하면 호출을 차단합니다.
