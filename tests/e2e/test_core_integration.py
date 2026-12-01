@@ -533,6 +533,39 @@ class CoreIntegrationTests(unittest.TestCase):
             self.assertNotIn("private_body", str(requests))
             self.assertNotIn("private_body", str(result))
 
+    def test_native_llm_request_registration_and_dispatch(self):
+        from hermes_cli.middleware import apply_llm_request_middleware
+        from hermes_cli.plugins import _dispatch_pre_tool_call_hooks, has_middleware
+
+        with self.fixture() as (home, manager, runtime):
+            callbacks = manager._middleware.get('llm_request', [])
+            self.assertEqual(len(callbacks), 1)
+            self.assertEqual(callbacks[0], runtime.llm_request)
+            self.assertTrue(has_middleware('llm_request'))
+            request = {'input': [], 'instructions': 'Base'}
+            original = deepcopy(request)
+            message, _ = _dispatch_pre_tool_call_hooks(
+                'write_file', {'path': str(home / 'blocked.txt'), 'content': '금지'},
+                session_id='session-1', api_request_id='origin', tool_call_id='call-1')
+            self.assertIn('guiderails.pattern_detected', message or '')
+
+            def dispatch(session, request_id, turn_id='turn'):
+                return apply_llm_request_middleware(
+                    request, session_id=session, api_request_id=request_id,
+                    api_mode='codex_responses', turn_id=turn_id)
+
+            self.assertFalse(dispatch('other-session', 'other').changed)
+            self.assertFalse(dispatch('session-1', 'side', 'turn:side_question').changed)
+            result = dispatch('session-1', 'next')
+            self.assertTrue(result.changed, result.trace)
+            self.assertIn('Guiderails correction (fixture.forbidden)', result.payload['instructions'])
+            self.assertIn('허용된 문장으로 다시 작성하세요.', result.payload['instructions'])
+            self.assertEqual(result.original_payload, original)
+            self.assertEqual(request, original)
+            retry = dispatch('session-1', 'next')
+            self.assertEqual(retry.payload, result.payload)
+            self.assertFalse(dispatch('session-1', 'later').changed)
+
     def test_native_discovery_and_registration(self):
         from hermes_cli.plugin_command_dispatch import invoke_plugin_command
         from hermes_cli.plugins import get_plugin_command_handler
