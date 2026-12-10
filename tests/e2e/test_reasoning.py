@@ -7,6 +7,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from guiderails.session import LegacySessionAdapter, SessionAdapter, SessionStorage
+
 from e2e import test_core_integration as core
 
 
@@ -31,7 +33,8 @@ class ReasoningTests(unittest.TestCase):
         with patch('model_tools.get_tool_definitions', return_value=[]), patch('model_tools.check_toolset_requirements', return_value={}):
             agent = AIAgent(model='gpt-4o', provider='openai', api_mode='chat_completions',
                             base_url='https://api.openai.com/v1', api_key='fixture-token', quiet_mode=True,
-                            max_iterations=4, skip_context_files=True, skip_memory=True, session_db=db)
+                            max_iterations=4, skip_context_files=True, skip_memory=True,
+                            **(db.agent_kwargs() if db else {}))
             agent._create_request_openai_client = lambda *args, **kwargs: client
             agent._close_request_openai_client = lambda *args, **kwargs: None
             agent._cleanup_task_resources = lambda task_id: None
@@ -78,10 +81,9 @@ class ReasoningTests(unittest.TestCase):
             self.assertNotIn('금지', json.dumps(event, ensure_ascii=False))
 
     def test_strict_native_sqlite_reopen_followup_and_reload(self):
-        SessionDB = importlib.import_module('hermes_state').SessionDB
         with self.fixture('reasoning: {enabled: true, mode: strict}\n', patterns=self.patterns()) as (home, manager, runtime):
             self.assertEqual(runtime._reasoning_support, 'supported')
-            db = SessionDB(home / 'state.db')
+            db = SessionStorage(LegacySessionAdapter(), SessionAdapter(), home=home)
             try:
                 with self.agent([self.response()], db=db) as (agent, requests):
                     result = agent.run_conversation('응답')
@@ -90,9 +92,9 @@ class ReasoningTests(unittest.TestCase):
                 self.assertNotIn('금지', json.dumps(result, ensure_ascii=False))
             finally:
                 db.close()
-            db = SessionDB(home / 'state.db')
+            db = SessionStorage(LegacySessionAdapter(), SessionAdapter(), home=home)
             try:
-                history = db.get_messages_as_conversation(session)
+                history = db.read_conversation(session)
                 self.assertNotIn('금지', json.dumps(history, ensure_ascii=False))
                 with self.agent([self.response(reasoning=None, copy=None)], db=db) as (agent, requests):
                     agent.session_id = session
