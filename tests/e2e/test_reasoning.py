@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from guiderails.session_storage import LegacySessionAdapter, SessionAdapter, SessionStorage
+from guiderails.session import LegacySessionAdapter, SessionAdapter, SessionStorage
 
 from e2e import test_core_integration as core
 

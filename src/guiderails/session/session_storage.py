@@ -1,53 +1,14 @@
-"""Compatibility boundary for Hermes session storage."""
 from __future__ import annotations
 
-from contextlib import AbstractContextManager, ExitStack, closing
+from contextlib import ExitStack
 import logging
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
+from .session_interface import SessionInterface
 
 logger = logging.getLogger(__name__)
 
-
-class SessionInterface(Protocol):
-    def open(self, home: Path | None, *, read_only: bool) -> AbstractContextManager[Any]: ...
-    def agent_kwargs(self, handle: Any) -> dict[str, Any]: ...
-    def read_transcript(self, handle: Any, session_id: str) -> list[dict[str, Any]]: ...
-    def read_conversation(self, handle: Any, session_id: str) -> list[dict[str, Any]]: ...
-
-class LegacySessionAdapter:
-    def open(self, home: Path | None, *, read_only: bool) -> AbstractContextManager[Any]:
-        from hermes_state import SessionDB
-
-        return closing(SessionDB(None if home is None else home / "state.db", read_only=read_only))
-
-    def agent_kwargs(self, handle: Any) -> dict[str, Any]:
-        return {"session_db": handle}
-
-    def read_transcript(self, handle: Any, session_id: str) -> list[dict[str, Any]]:
-        return handle.get_messages(session_id)
-
-    def read_conversation(self, handle: Any, session_id: str) -> list[dict[str, Any]]:
-        return handle.get_messages_as_conversation(session_id)
-
-class SessionAdapter:
-    def open(self, home: Path | None, *, read_only: bool) -> AbstractContextManager[Any]:
-        from persistence_assembly import open_persistence, open_persistence_reader, profile_scope
-
-        scope = profile_scope(home=home)
-        if read_only:
-            return open_persistence_reader(scope.profile_dir / "state.db")
-        return open_persistence(scope, eager=True)
-
-    def agent_kwargs(self, handle: Any) -> dict[str, Any]:
-        return {"persistence": handle}
-
-    def read_transcript(self, handle: Any, session_id: str) -> list[dict[str, Any]]:
-        return [row.as_wire_row() for row in handle.messages.read_transcript(session_id)]
-
-    def read_conversation(self, handle: Any, session_id: str) -> list[dict[str, Any]]:
-        return [message.as_openai_message() for message in handle.messages.read_conversation(session_id)]
 
 class SessionStorage:
     """Open each adapter lazily and own its handle until close."""

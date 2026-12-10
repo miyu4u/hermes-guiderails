@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from guiderails.session_storage import LegacySessionAdapter, SessionAdapter, SessionStorage
+from guiderails.session import LegacySessionAdapter, SessionAdapter, SessionStorage
 
 
 CORE_AVAILABLE = importlib.util.find_spec("hermes_cli") is not None

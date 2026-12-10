@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import MagicMock, Mock
 
-from guiderails.session_storage import SessionInterface, SessionStorage
+from guiderails.session import SessionInterface, SessionStorage
 
 
 class SessionStorageTests(unittest.TestCase):
