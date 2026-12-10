@@ -14,6 +14,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from guiderails.session_storage import LegacySessionAdapter, SessionAdapter, SessionStorage
+
 
 CORE_AVAILABLE = importlib.util.find_spec("hermes_cli") is not None
 
@@ -134,7 +136,7 @@ class CoreIntegrationTests(unittest.TestCase):
                         reset_hermes_home_override(token)
 
     @contextmanager
-    def agent(self, streams, on_request=None, *, session_db=None):
+    def agent(self, streams, on_request=None, *, session_storage=None):
         from run_agent import AIAgent
 
         requests = []
@@ -151,11 +153,12 @@ class CoreIntegrationTests(unittest.TestCase):
              patch("model_tools.check_toolset_requirements", return_value={}):
             agent = AIAgent(model="fixture-model", provider="openai-codex", api_mode="codex_responses",
                             base_url="https://fixture.invalid", api_key="fixture-token", quiet_mode=True,
-                            max_iterations=12, skip_context_files=True, skip_memory=True, session_db=session_db)
+                            max_iterations=12, skip_context_files=True, skip_memory=True,
+                            **(session_storage.agent_kwargs() if session_storage else {}))
             agent._create_request_openai_client = lambda *args, **kwargs: client
             agent._close_request_openai_client = lambda *args, **kwargs: None
             agent._cleanup_task_resources = lambda task_id: None
-            if session_db is None:
+            if session_storage is None:
                 agent._persist_session = lambda messages, history=None: None
             agent._save_trajectory = lambda *args, **kwargs: None
             try:
@@ -180,7 +183,6 @@ class CoreIntegrationTests(unittest.TestCase):
             self.assertEqual(runtime.manager.store.stats()["detection_count"], 0)
 
     def test_advisory_response_filter_preserves_stream_and_stores_warning(self):
-        from hermes_state import SessionDB
 
         with self.fixture(
             "response: {enabled: true, mode: observe}\n",
@@ -192,10 +194,9 @@ class CoreIntegrationTests(unittest.TestCase):
             self.assertIsNone(callback("", session_id="blank", turn_id="empty"))
             deltas = []
             streams = [EventStream(text_events("앞 ", "금", "지 뒤")), EventStream(text_events("정상"))]
-            path = home / "state.db"
-            db = SessionDB(path)
+            db = SessionStorage(LegacySessionAdapter(), SessionAdapter(), home=home)
             try:
-                with self.agent(streams, session_db=db) as (agent, requests):
+                with self.agent(streams, session_storage=db) as (agent, requests):
                     agent.stream_delta_callback = deltas.append
                     result = agent.run_conversation("첫 응답")
                     first_deltas = "".join(deltas)
@@ -212,9 +213,9 @@ class CoreIntegrationTests(unittest.TestCase):
             self.assertEqual(result["final_response"], expected)
             self.assertEqual(retry["final_response"], "정상")
             self.assertEqual("".join(deltas), "정상")
-            reopened = SessionDB(path, read_only=True)
+            reopened = SessionStorage(LegacySessionAdapter(), SessionAdapter(), home=home, read_only=True)
             try:
-                rows = reopened.get_messages(session)
+                rows = reopened.read_transcript(session)
                 self.assertEqual([row["content"] for row in rows if row["role"] == "assistant"], [expected, "정상"])
             finally:
                 reopened.close()
@@ -257,7 +258,6 @@ class CoreIntegrationTests(unittest.TestCase):
 
     def test_strict_response_prunes_replay_before_return_sqlite_and_first_followup(self):
         from guiderails.response import STRICT_NOTICE
-        from hermes_state import SessionDB
 
         with self.fixture('response: {enabled: true}\n',
                           patterns=document(rule(scopes=['assistant.text']))) as (home, manager, runtime):
@@ -273,11 +273,10 @@ class CoreIntegrationTests(unittest.TestCase):
             events.insert(-1, SimpleNamespace(type='response.output_item.done', output_index=0, item=reasoning))
             events.insert(-1, SimpleNamespace(type='response.output_item.done', output_index=1, item=final))
             events[-1].response.output = [reasoning, final]
-            path = home / 'state.db'
-            db = SessionDB(path)
+            db = SessionStorage(LegacySessionAdapter(), SessionAdapter(), home=home)
             try:
                 streams = [EventStream(tool_events('read_file', {'path': str(target)}, 'read-1')), EventStream(events)]
-                with self.agent(streams, session_db=db) as (agent, requests):
+                with self.agent(streams, session_storage=db) as (agent, requests):
                     agent.valid_tool_names = {'read_file'}
                     delivered = []
                     agent.stream_delta_callback = delivered.append
@@ -292,17 +291,17 @@ class CoreIntegrationTests(unittest.TestCase):
             finally:
                 db.close()
 
-            reopened = SessionDB(path)
+            reopened = SessionStorage(LegacySessionAdapter(), SessionAdapter(), home=home)
             try:
-                rows = reopened.get_messages(session)
-                history = reopened.get_messages_as_conversation(session)
+                rows = reopened.read_transcript(session)
+                history = reopened.read_conversation(session)
                 self.assertNotIn('금지', json.dumps(rows, ensure_ascii=False))
                 self.assertNotIn('금지', json.dumps(history, ensure_ascii=False))
                 tail = history[-1]
                 self.assertEqual(tail['content'], STRICT_NOTICE)
                 self.assertFalse(tail.get('codex_message_items'))
                 self.assertEqual(tail['codex_reasoning_items'][0]['encrypted_content'], 'opaque-fixture')
-                with self.agent([EventStream(text_events('정상'))], session_db=reopened) as (agent, requests):
+                with self.agent([EventStream(text_events('정상'))], session_storage=reopened) as (agent, requests):
                     agent.session_id = session
                     followup = agent.run_conversation('후속 응답', conversation_history=history)
                 self.assertEqual(followup['final_response'], '정상')
@@ -416,27 +415,26 @@ class CoreIntegrationTests(unittest.TestCase):
 
     def test_strict_anchored_rule_prunes_native_visible_final_not_raw_think_text(self):
         from guiderails.response import STRICT_NOTICE
-        from hermes_state import SessionDB
 
         entry = rule(scopes=['assistant.text'], matcher={
             'type': 'regex', 'pattern': '^금지$', 'flags': [], 'normalization': 'none'})
         for chunks in (('<think>benign</think>', '금', '지'), ('  ', '금', '지  ')):
             with self.subTest(chunks=chunks), self.fixture(
                     'response: {enabled: true}\n', patterns=document(entry)) as (home, _, runtime):
-                db = SessionDB(home / 'state.db')
+                db = SessionStorage(LegacySessionAdapter(), SessionAdapter(), home=home)
                 try:
-                    with self.agent([EventStream(replay_text_events(*chunks))], session_db=db) as (agent, _):
+                    with self.agent([EventStream(replay_text_events(*chunks))], session_storage=db) as (agent, _):
                         result = agent.run_conversation('첫 응답')
                         session = agent.session_id
                     self.assertEqual(result['final_response'], STRICT_NOTICE)
                     self.assertNotIn('금지', json.dumps(result, ensure_ascii=False))
                 finally:
                     db.close()
-                db = SessionDB(home / 'state.db')
+                db = SessionStorage(LegacySessionAdapter(), SessionAdapter(), home=home)
                 try:
-                    history = db.get_messages_as_conversation(session)
+                    history = db.read_conversation(session)
                     self.assertNotIn('금지', json.dumps(history, ensure_ascii=False))
-                    with self.agent([EventStream(text_events('정상'))], session_db=db) as (agent, requests):
+                    with self.agent([EventStream(text_events('정상'))], session_storage=db) as (agent, requests):
                         agent.session_id = session
                         agent.run_conversation('후속 응답', conversation_history=history)
                     self.assertNotIn('금지', json.dumps(requests[0]['input'], ensure_ascii=False))
@@ -448,7 +446,6 @@ class CoreIntegrationTests(unittest.TestCase):
 
     def test_native_intake_timeout_late_local_pruning_is_not_durable_removal(self):
         from guiderails.response import STRICT_NOTICE
-        from hermes_state import SessionDB
 
         with self.fixture('response: {enabled: true}\n',
                           patterns=document(rule(scopes=['assistant.text']))) as (home, manager, runtime):
@@ -464,12 +461,12 @@ class CoreIntegrationTests(unittest.TestCase):
                 finally:
                     finished.set()
 
-            db = SessionDB(home / 'state.db')
+            db = SessionStorage(LegacySessionAdapter(), SessionAdapter(), home=home)
             try:
                 with patch('hermes_cli.plugins._resolve_hook_callback_timeout',
                            side_effect=lambda: 5.0 if entered.is_set() else 0.05), \
                      patch.object(runtime, 'post_api_request', side_effect=delayed), \
-                     self.agent([EventStream(replay_text_events('금', '지'))], session_db=db) as (agent, _):
+                     self.agent([EventStream(replay_text_events('금', '지'))], session_storage=db) as (agent, _):
                     try:
                         result = agent.run_conversation('첫 응답')
                         session = agent.session_id
@@ -483,11 +480,11 @@ class CoreIntegrationTests(unittest.TestCase):
             finally:
                 release.set()
                 db.close()
-            reopened = SessionDB(home / 'state.db')
+            reopened = SessionStorage(LegacySessionAdapter(), SessionAdapter(), home=home)
             try:
-                history = reopened.get_messages_as_conversation(session)
+                history = reopened.read_conversation(session)
                 self.assertIn('금지', json.dumps(history, ensure_ascii=False))
-                with self.agent([EventStream(text_events('정상'))], session_db=reopened) as (agent, requests):
+                with self.agent([EventStream(text_events('정상'))], session_storage=reopened) as (agent, requests):
                     agent.session_id = session
                     agent.run_conversation('후속 응답', conversation_history=history)
                 self.assertIn('금지', json.dumps(requests[0]['input'], ensure_ascii=False))
