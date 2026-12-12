@@ -1,7 +1,7 @@
 # Guiderails documentation
 
 This is the bilingual Astro/Starlight user documentation for the Hermes Agent plugin.
-Production project URL: https://miyu4u.github.io/hermes-guiderails/ (after deployment).
+Production project URL: https://miyu4u.github.io/hermes-guiderails/
 
 ## Local development
 
@@ -43,7 +43,17 @@ Update `docs/verified-output-environment.json` only after native output acceptan
 Keep historical validation records and architecture documents in root `docs/`.
 The root READMEs are discovery/quick-start entry points; link to the site for the full guide.
 
-## Verification (manual/local; CI intentionally deferred)
+## Verification
+
+GitDoc CI runs on branch pushes and pull requests that change `gitdoc/**`.
+Run it manually from **Actions → GitDoc CI → Run workflow** to check changes
+outside that directory, such as updates to the plugin schema.
+The build validates the bilingual pages and YAML examples during `prebuild`,
+then CI checks the generated site. Use `npm run check:docs` for a source-only check.
+
+After checks pass on a push to `main` or a manual run on `main`, GitDoc CI
+publishes the verified `gitdoc/dist/` artifact to GitHub Pages. Pull requests
+and other branches run checks only.
 
 ```sh
 npm run check:docs
@@ -64,5 +74,3 @@ Browser smoke checklist, using the production base path in preview:
 - After deployment verify the Pages URL, sitemap-index.xml, favicon, og.png and llms.txt return successfully.
 - Set the GitHub repository Website link and submit the sitemap URL in Google Search Console after deployment. A project-local robots.txt does not control crawling at the host root; manage any host-wide robots rules separately.
 - Check Search Console indexing and social previews after the site is public. llms.txt is a discoverability aid, not a guarantee of indexing or AI citations.
-
-No GitHub Actions workflow is added by this documentation change.
