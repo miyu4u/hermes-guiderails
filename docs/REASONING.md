@@ -16,7 +16,7 @@ reasoning:
 
 ## 고정된 호스트 계약
 
-검증한 Hermes revision은 `a428f5344f777ccafe389c79d5b09384abef1437`다. `reasoning.py`의 fingerprint는 intake, normalization, hook payload, normalized types, Chat Completions transport의 다섯 파일을 확인한다. 파일 변경이나 import 실패는 `unsupported_host`로 기록한다. Plugin 재로드 시 계약을 다시 검사한다.
+이 계약의 원 검증 Hermes revision은 `a428f5344f777ccafe389c79d5b09384abef1437`다. `reasoning.py`의 fingerprint는 intake, normalization, hook payload, normalized types, Chat Completions transport의 다섯 파일을 확인한다. 파일 변경이나 import 실패는 `unsupported_host`로 기록한다. Plugin 재로드 시 계약을 다시 검사한다. 현재 공개 검증 환경은 [검증 환경 정본](verified-output-environment.json)을 참조한다.
 
 Hermes가 생성한 `NormalizedResponse`는 `post_api_request`에 live 객체로 전달되고, 해당 callback 이후 반환·저장·후속 요청 후보에 사용된다. 호스트의 공식 hook은 observer 계약이며 callback 반환값은 무시된다. Guiderails의 Strict 효과는 위 파일 fingerprint와 객체 layout을 검증한 경로에 한정된다. 코어 수정과 monkey patch는 사용하지 않는다.
 

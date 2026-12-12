@@ -2,6 +2,8 @@
 title: Replies and reasoning
 description: Enable optional output checks for a Hermes profile.
 ---
+import VerifiedOutputEnvironment from '../../components/VerifiedOutputEnvironment.astro';
+
 
 Both output checks start disabled. Add the following keys to the profile configuration, then restart Hermes.
 
@@ -12,6 +14,8 @@ reasoning: {enabled: true, mode: advisory}
 ```
 
 In `docs.no-tbd`, set `scopes: [artifact.text, assistant.text, assistant.reasoning]` and increment `revision`. Keep rules with `arguments` selectors under separate tool-only IDs.
+
+<VerifiedOutputEnvironment />
 
 ## Output inspection flow
 

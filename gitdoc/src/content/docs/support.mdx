@@ -2,10 +2,16 @@
 title: Supported environments and features
 description: Check which Hermes operations, providers and content Guiderails can inspect.
 ---
+import VerifiedOutputEnvironment from '../../components/VerifiedOutputEnvironment.astro';
+
 
 ## Environment
 
-Install on Linux or macOS with Hermes Agent. The plugin manifest declares `regex`, `PyYAML` and `jsonschema`. For native output features the project tested Hermes [`a428f53`](https://github.com/NousResearch/hermes-agent/commit/a428f5344f777ccafe389c79d5b09384abef1437) with Python 3.14.9. Use `hermes --version` and the [installation checks](../install/) to identify your runtime.
+Install on Linux or macOS with Hermes Agent. The plugin manifest declares `regex`, `PyYAML` and `jsonschema`.
+
+<VerifiedOutputEnvironment />
+
+Use `hermes --version` and the [installation checks](../install/) to identify your runtime.
 
 ## Tool calls
 

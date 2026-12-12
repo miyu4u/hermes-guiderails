@@ -1,7 +1,7 @@
 ---
 import reference from '../generated/reference.json';
 
-type Section = Exclude<keyof typeof reference, 'configMaxBytes'>;
+type Section = Exclude<keyof typeof reference, 'configMaxBytes' | 'verifiedOutputEnvironment'>;
 interface Props { section: Section }
 const { section } = Astro.props;
 const ko = Astro.locals.starlightRoute.lang === 'ko';

@@ -104,7 +104,7 @@ Submit the corrected call in the same turn or continue with independent read ope
 
 ## 설치
 
-Linux 또는 macOS에 [Hermes Agent](https://github.com/NousResearch/hermes-agent)를 설치한 환경에서 사용합니다. 네이티브 응답·reasoning 시험 기준은 Python 3.14.9와 Hermes `a428f5344f777ccafe389c79d5b09384abef1437`입니다. Hermes 플러그인 ID는 `guiderails`입니다.
+Linux 또는 macOS에 [Hermes Agent](https://github.com/NousResearch/hermes-agent)를 설치한 환경에서 사용합니다. 시험에 사용한 Hermes 리비전과 Python 버전은 [네이티브 출력 검사 검증 환경](docs/verified-output-environment.json) 및 [검증 절차](docs/VALIDATION.md)에서 확인하세요. Hermes 플러그인 ID는 `guiderails`입니다.
 
 **복사해서 에이전트에 전달**
 

@@ -2,6 +2,8 @@
 title: 최종 응답과 추론
 description: Hermes 프로필에서 선택적으로 출력 검사를 켭니다.
 ---
+import VerifiedOutputEnvironment from '../../../components/VerifiedOutputEnvironment.astro';
+
 
 두 출력 검사의 기본값은 꺼짐입니다. 프로필 설정에 아래 항목을 병합하고 Hermes를 다시 시작하세요.
 
@@ -12,6 +14,8 @@ reasoning: {enabled: true, mode: advisory}
 ```
 
 `docs.no-tbd`의 `scopes`를 `[artifact.text, assistant.text, assistant.reasoning]`으로 바꾸고 `revision`을 올리세요. `arguments` 선택자가 있는 규칙은 도구 전용 ID로 분리하세요.
+
+<VerifiedOutputEnvironment />
 
 ## 출력 검사 흐름
 

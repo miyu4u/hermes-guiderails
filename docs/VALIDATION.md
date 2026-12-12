@@ -22,13 +22,20 @@ for category in unit integration; do
 done
 ```
 
-Native E2E만 실행하려면 `HERMES_CHECKOUT`을 `a428f5344f777ccafe389c79d5b09384abef1437`의 깨끗한 Hermes checkout으로 지정하고 해당 Hermes와 플러그인의 의존성이 설치된 Python 3.14.9 환경을 사용합니다.
+Native E2E는 [검증 환경 정본](verified-output-environment.json)의 Hermes SHA와 Python 버전을 사용합니다. `HERMES_CHECKOUT`에는 해당 SHA의 깨끗한 Hermes checkout을 지정하고 Hermes와 플러그인 의존성을 설치한 Python을 사용합니다. 두 값을 읽어 검증 환경을 고정합니다.
 
 ```sh
+hermes_sha=$(python -c 'import json; print(json.load(open("docs/verified-output-environment.json"))["hermes_sha"])')
+expected_python=$(python -c 'import json; print(json.load(open("docs/verified-output-environment.json"))["python_version"])')
+actual_python=$(python -c 'import platform; print(platform.python_version())')
+if [ "$actual_python" != "$expected_python" ]; then
+  printf 'Expected Python %s, got %s\n' "$expected_python" "$actual_python" >&2
+  exit 1
+fi
 scratch=$(mktemp -d)
 TMPDIR="$scratch" TMP="$scratch" TEMP="$scratch" PYTHONPATH="$HERMES_CHECKOUT" \
   python tests/run.py --category e2e --require-native \
-  --native-sha a428f5344f777ccafe389c79d5b09384abef1437
+  --native-sha "$hermes_sha"
 ```
 
 전체 인수 실행은 `--category e2e`를 빼고 필터 없이 수행합니다.

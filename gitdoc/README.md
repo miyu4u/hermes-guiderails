@@ -28,6 +28,7 @@ The source docs and runtime require no CI or deployment changes to work locally.
 | Config defaults, validation, limits | `src/guiderails/config.py` (repository root) | Shared generated config reference |
 | Rule keys, types, constraints | `src/guiderails/schemas/pattern-set.v1.schema.json` | Shared generated YAML reference |
 | Loader and matcher behavior | `src/guiderails/rules.py`, `engine.py`, runtime tests | Verified examples and explanatory guides |
+| Verified native output environment | Root `docs/verified-output-environment.json` | Shared EN/KO environment notice and reproduction instructions |
 | Runtime behavior and compatibility contracts | Root `docs/CONTRACT.md`, `RESPONSES.md`, `REASONING.md`, `VALIDATION.md` and implementation/tests | User-oriented guides |
 | Worked examples | Root `examples/` | Guides link to the original examples |
 | Public prose and localization | `src/content/docs/` and `ko/` | English and Korean pages |
@@ -38,6 +39,7 @@ renders both locales from the Python defaults/schema and the rule JSON Schema.
 When changing the runtime, update its contract and tests first, then explain the
 changed behavior in both guides. Numeric settings shown in worked examples are
 example inputs, not a replacement for the generated reference.
+Update `docs/verified-output-environment.json` only after native output acceptance has passed for both the final-reply and plaintext-reasoning paths. This is a tested environment, not a minimum Python requirement or a substitute for runtime host fingerprints. Preserve historical exact-SHA evidence and update the current manifest only from new validation results.
 Keep historical validation records and architecture documents in root `docs/`.
 The root READMEs are discovery/quick-start entry points; link to the site for the full guide.
 

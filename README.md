@@ -105,7 +105,7 @@ SQLite stores detections and decisions together. If a JSONL export fails, the ev
 
 ## Installation
 
-Use Linux or macOS with [Hermes Agent](https://github.com/NousResearch/hermes-agent) installed. The native response test target is Hermes `a428f5344f777ccafe389c79d5b09384abef1437` on Python 3.14.9. The Hermes plugin ID is `guiderails`.
+Use Linux or macOS with [Hermes Agent](https://github.com/NousResearch/hermes-agent) installed. See the [verified native output environment](docs/verified-output-environment.json) and [validation procedure](docs/VALIDATION.md) for the tested Hermes revision and Python version. The Hermes plugin ID is `guiderails`.
 
 **Copyable agent handoff**
 

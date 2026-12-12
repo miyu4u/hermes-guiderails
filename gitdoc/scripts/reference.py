@@ -64,6 +64,16 @@ def rows(schema, defaults=None, prefix="", flatten=False, defs=None):
         })
     return result
 
+def verified_output_environment():
+    data = json.loads((ROOT / "docs/verified-output-environment.json").read_text(encoding="utf-8"))
+    if (not isinstance(data, dict) or set(data) != {"hermes_sha", "python_version"}
+            or not isinstance(data["hermes_sha"], str)
+            or not re.fullmatch(r"[0-9a-f]{40}", data["hermes_sha"])
+            or not isinstance(data["python_version"], str)
+            or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", data["python_version"])):
+        raise SystemExit("Invalid verified output environment: expected a full Hermes SHA and Python X.Y.Z")
+    return data
+
 def generate():
     rule_schema = json.loads((ROOT / "src/guiderails/schemas/pattern-set.v1.schema.json").read_text(encoding="utf-8"))
     defs = rule_schema["$defs"]
@@ -71,6 +81,7 @@ def generate():
     matcher = {option["properties"]["type"]["const"]: option
                for option in rule["properties"]["matcher"]["oneOf"]}
     return {
+        "verifiedOutputEnvironment": verified_output_environment(),
         "config": rows(CONFIG_SCHEMA, DEFAULTS, flatten=True),
         "configMaxBytes": MAX_CONFIG_BYTES,
         "document": rows(rule_schema),

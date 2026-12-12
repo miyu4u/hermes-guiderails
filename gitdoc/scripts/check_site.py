@@ -1,6 +1,7 @@
 """Validate the built project site locally; this script does not deploy anything."""
 from html.parser import HTMLParser
 from pathlib import Path
+import json
 import re
 import struct
 from urllib.parse import unquote, urljoin, urlsplit
@@ -27,6 +28,7 @@ class Page(HTMLParser):
         self.metadata = {}
         self.links = []
         self.ids = set()
+        self.text = []
         self.feed(source)
 
     def handle_starttag(self, tag, attrs):
@@ -48,6 +50,9 @@ class Page(HTMLParser):
             url = attrs.get("href") or attrs.get("src")
             if url:
                 self.links.append((tag, url))
+
+    def handle_data(self, data):
+        self.text.append(data)
 
     handle_startendtag = handle_starttag
 
@@ -73,6 +78,8 @@ def file_for_url(url):
 def main():
     if not DIST.is_dir():
         raise SystemExit("Build the site first: npm run build")
+    verified = json.loads((GITDOC.parent / "docs/verified-output-environment.json").read_text(encoding="utf-8"))
+    commit_url = "https://github.com/NousResearch/hermes-agent/commit/" + verified["hermes_sha"]
     docs = [p for p in DOCS.rglob("*") if p.suffix in (".md", ".mdx")]
     expected = {route(slug(p)) for p in docs}
     pages = {}
@@ -96,6 +103,9 @@ def main():
         expect(bool(page.metadata.get("description", [None])[0]), f"{url}: missing description")
         expect(page.metadata.get("og:image") == [SITE + "og.png"], f"{url}: missing/duplicate OG image")
         expect(page.metadata.get("twitter:card") == ["summary_large_image"], f"{url}: missing social card")
+        if suffix in ("support/", "responses/"):
+            expect(("a", commit_url) in page.links, f"{url}: verified Hermes SHA link missing")
+            expect(verified["python_version"] in page.text, f"{url}: verified Python version missing")
         for tag, href in page.links:
             absolute = urljoin(url, href)
             parts = urlsplit(absolute)

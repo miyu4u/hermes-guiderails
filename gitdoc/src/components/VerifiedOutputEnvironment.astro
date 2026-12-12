@@ -1,0 +1,14 @@
+---
+import reference from '../generated/reference.json';
+
+const { hermes_sha, python_version } = reference.verifiedOutputEnvironment;
+const ko = Astro.locals.starlightRoute.lang === 'ko';
+const commitUrl = 'https://github.com/NousResearch/hermes-agent/commit/' + hermes_sha;
+---
+<p>
+  {ko ? '네이티브 출력 검사 검증 환경: ' : 'Verified native output inspection environment: '}
+  Hermes Agent <a href={commitUrl}><code>{hermes_sha.slice(0, 7)}</code></a>
+  · Python <code>{python_version}</code>.
+  {ko ? ' 검증한 경로와 재현 절차는 ' : ' For the verified paths and reproduction steps, see '}
+  <a href="https://github.com/miyu4u/hermes-guiderails/blob/main/docs/VALIDATION.md">{ko ? '검증 문서' : 'validation'}</a>{ko ? '를 확인하세요.' : '.'}
+</p>

@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
 import { getCollection } from 'astro:content';
+import reference from '../generated/reference.json';
 
 export const prerender = true;
 
@@ -14,6 +15,8 @@ export const GET: APIRoute = async ({ site }) => {
     'The strict tool mode has a per-rule session rejection budget; calls can proceed after that budget or when inspection fails. Supported model-output paths are documented separately.',
     '',
     'Source: https://github.com/miyu4u/hermes-guiderails',
+    '',
+    'Verified native output environment: Hermes ' + reference.verifiedOutputEnvironment.hermes_sha + ', Python ' + reference.verifiedOutputEnvironment.python_version + '. See the support pages for scope and limitations.',
   ];
   for (const ko of [false, true]) {
     sections.push('', ko ? '## 한국어' : '## English', '');
