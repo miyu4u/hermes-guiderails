@@ -1,0 +1,26 @@
+---
+import reference from '../generated/reference.json';
+
+type Section = Exclude<keyof typeof reference, 'configMaxBytes'>;
+interface Props { section: Section }
+const { section } = Astro.props;
+const ko = Astro.locals.starlightRoute.lang === 'ko';
+const rows = reference[section];
+---
+{section === 'config' && <p>{ko ? '최대 설정 파일 크기: ' : 'Maximum config file size: '}{reference.configMaxBytes.toLocaleString('en-US')} bytes.</p>}
+<table>
+  <thead><tr>
+    <th scope="col">{ko ? '키' : 'Field'}</th>
+    <th scope="col">{ko ? '필수' : 'Required'}</th>
+    <th scope="col">{ko ? '기본값' : 'Default'}</th>
+    <th scope="col">{ko ? '자료형 및 제약' : 'Type and constraints'}</th>
+  </tr></thead>
+  <tbody>
+    {rows.map((row) => <tr>
+      <th scope="row"><code>{row.key}</code></th>
+      <td>{row.required ? (ko ? '예' : 'Yes') : (ko ? '아니요' : 'No')}</td>
+      <td>{row.default === null ? '—' : <code>{row.default}</code>}</td>
+      <td><code>{row.constraints}</code></td>
+    </tr>)}
+  </tbody>
+</table>

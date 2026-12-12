@@ -37,3 +37,5 @@ hermes --profile "$profile" plugins disable guiderails
 hermes --profile "$profile" plugins remove guiderails
 hermes --profile "$profile" plugins list --user
 ```
+
+For the rule proposal and approval workflow, see [rule management](../rule-management/).

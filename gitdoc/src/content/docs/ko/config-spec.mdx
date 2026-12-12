@@ -1,0 +1,43 @@
+---
+title: Config 스펙
+description: config.yaml v1 기본값, 허용 범위와 안내 문구 설정입니다.
+---
+import ReferenceTable from '../../../components/ReferenceTable.astro';
+
+설정 파일 위치: `<profile-home>/guiderails/config.yaml`. 파일이 없으면 기본값을 사용합니다. 중첩 항목은 키별로 병합되며, 변경 후 새 Hermes 런타임을 시작하세요. 아래 표는 Python 런타임의 기본값과 검증 스키마에서 빌드 시 생성합니다.
+
+## 프로필 예제
+
+세션에서 규칙마다 일치한 호출을 최대 두 번 거절합니다. `assistant.text` 범위의 규칙에 일치한 최종 응답에는 경고를 표시합니다.
+
+```yaml
+schema_version: 1
+mode: strict
+max_rejections: 2
+response:
+  enabled: true
+  mode: observe
+limits:
+  regex_timeout_ms: 20
+logging:
+  excerpts: false
+  max_outbox: 10000
+```
+
+## 실행 설정
+
+<ReferenceTable section="config" />
+
+`response.mode`의 내부 기본값 `null`은 프로필 모드 상속을 뜻합니다. 설정 파일에서 값을 생략하세요. `context_mode`, `display.on_interrupt`, `retry.*`, `semantic.enabled`는 현재 스키마 검증 항목입니다. 실제 거절 이력과 재시도 제어는 규칙의 `keep`, 프로필의 `max_rejections`와 모델의 행동에 따릅니다.
+
+## guidance_templates
+
+메시지 키마다 비어 있지 않은 문자열을 지정합니다. 기본값은 빈 매핑이며 내장 문구를 사용합니다. 아래 자리표시자는 이름 그대로 모두 넣으세요. 중괄호 자체는 `{{`와 `}}`로 씁니다.
+
+- `correction`: `{rule_id}`, `{description}`, `{instruction}`, `{continuation}`
+- `warning`: `{rule_id}`, `{description}`, `{instruction}`
+- 일반 문구: `continuation`, `ambiguous_file_format`, `ambiguous_or_fuzzy_edit`, `inspection_rejection`, `invalid_tool_payload`, `human_approval_required`
+
+잘못된 템플릿 항목은 오류를 기록하고 해당 내장 문구를 사용합니다. 정의되지 않은 템플릿 이름은 무시합니다. 나머지 설정에서 정의되지 않은 키를 사용하면 검증에 실패합니다.
+
+[런타임 정본](https://github.com/miyu4u/hermes-guiderails/blob/main/src/guiderails/config.py) · [프로필 설정](../configuration/)

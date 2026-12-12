@@ -34,8 +34,8 @@ Ask Hermes to include `[TBD]` in the final reply. In `observe` the reply ends wi
 
 > This reply was withheld because it violated a Guiderails rule.
 
-On the verified native Codex Responses path, the plugin also attempts to remove matching final plain message items from replay. The audit records that outcome separately. Already streamed text stays visible. [Response contract](https://github.com/miyu4u/hermes-guide-rails/blob/main/docs/RESPONSES.md)
+On the verified native Codex Responses path, the plugin also attempts to remove matching final plain message items from replay. The audit records that outcome separately. Already streamed text stays visible. [Response contract](https://github.com/miyu4u/hermes-guiderails/blob/main/docs/RESPONSES.md)
 
 ## Plaintext reasoning
 
-The supported path is in-process OpenAI Chat Completions on the verified Hermes build. `advisory` preserves text and records the rule ID. `strict` removes matching plaintext candidates. Codex and signed or opaque data fall outside this path. [Reasoning contract](https://github.com/miyu4u/hermes-guide-rails/blob/main/docs/REASONING.md)
+The supported path is in-process OpenAI Chat Completions on the verified Hermes build. `advisory` preserves text and records the rule ID. `strict` removes matching plaintext candidates. Codex and signed or opaque data fall outside this path. [Reasoning contract](https://github.com/miyu4u/hermes-guiderails/blob/main/docs/REASONING.md)

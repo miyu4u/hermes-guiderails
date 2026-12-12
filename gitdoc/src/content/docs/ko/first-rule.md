@@ -25,7 +25,7 @@ rules:
       normalization: nfc
     edit_policy: whole_result
     announce:
-      instruction: 임시 표식을 확인된 날짜로 교체하세요.
+      instruction: 임시 표식을 확인된 날짜로 교체하세요. 날짜가 미확정이면 사용자에게 확인하세요.
     tests:
       positive: ["Release: [TBD]"]
       negative: ["Release: Nov 30"]
@@ -54,3 +54,9 @@ Hermes에서 다음 명령을 한 줄씩 실행하세요. positive 입력은 일
 ## 규칙 수정
 
 파일 전체에서 고유한 ID를 유지하고 내용을 바꿀 때 `revision`을 올리세요. `match`는 부분 문자열을 찾습니다. `regex`에서는 `value`와 `case_sensitive` 대신 `pattern`과 `flags`(예: `[IGNORECASE]`)를 씁니다. 두 방식 모두 `normalization`에 `none` 또는 `nfc`를 지정합니다. 변경 후 reload와 test를 다시 실행하세요.
+
+## 성공 판정
+
+첫 번째 요청은 새 파일을 대상으로 합니다. `BLOCKED` 기록, 파일 미생성, 다음 모델 요청의 교정 안내를 대조하세요. 두 번째 요청은 파일이 생성되고 내용이 `Release: Nov 30`과 일치해야 합니다. 모델이 도구를 호출하지 않거나 다른 파일을 선택하면 해당 단계의 결과로 판정하지 말고 도구명과 경로를 지정해 재실행하세요. 이 예제의 11월 30일은 사용자가 두 번째 요청에서 명시적으로 확정한 값입니다.
+
+[규칙 초안과 승인](../rule-management/) · [실제 활용 사례](../use-cases/)

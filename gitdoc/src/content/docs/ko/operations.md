@@ -37,3 +37,5 @@ hermes --profile "$profile" plugins disable guiderails
 hermes --profile "$profile" plugins remove guiderails
 hermes --profile "$profile" plugins list --user
 ```
+
+규칙 초안과 승인의 절차는 [규칙 관리](../rule-management/)를 확인하세요.

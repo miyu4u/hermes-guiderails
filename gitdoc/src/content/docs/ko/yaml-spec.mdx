@@ -1,0 +1,63 @@
+---
+title: YAML 규칙 스펙
+description: v1 규칙 파일의 키와 자료형, 선택자, 매칭 예제를 설명합니다.
+---
+import ReferenceTable from '../../../components/ReferenceTable.astro';
+
+규칙 파일은 `<profile-home>/guiderails/patterns/*.yaml`에 저장하세요. `/guiderails reload`로 적용합니다. 아래 표는 v1 JSON Schema 정본에서 생성합니다. YAML 로더는 중복·비문자열 키, 앵커·별칭·명시적 태그를 거절하며 컨테이너 중첩 깊이를 32로 제한합니다. 빈 `rules: []`는 관리자의 파일 로딩 및 빈 스냅샷에 허용되며, 신규 규칙 초안과 일반 엔진 로딩에는 하나 이상의 규칙이 필요합니다.
+
+```yaml
+schema_version: 1
+rules:
+  - id: docs.release-date
+    revision: 1
+    enabled: true
+    description: 배포 공지에는 날짜가 필요합니다.
+    priority: 80
+    scopes: [artifact.text]
+    matcher:
+      type: regex
+      pattern: '^Release: +TBD$'
+      flags: [MULTILINE, IGNORECASE]
+      normalization: nfc
+    edit_policy: whole_result
+    announce:
+      instruction: TBD를 확정된 배포일로 바꾸세요.
+    tests:
+      positive: ['Release: tbd']
+      negative: ['Release: Nov 30']
+```
+
+## 파일 및 규칙 구조
+
+<ReferenceTable section="document" />
+
+<ReferenceTable section="rule" />
+
+규칙 ID는 모든 파일에서 고유해야 합니다. 규칙을 바꾸면 `revision`을 높입니다. `tool.result`는 독립 검사 범위이며 현재 Hermes 네이티브 훅의 지원 여부는 [지원 범위](../support/)를 확인하세요. `edit_policy`는 독립 `inspect_edit` 비교 정책이며 Hermes 파일 훅은 변경 후 후보 전체를 검사합니다. `keep: false`는 지원하는 후속 요청에서 거절된 호출과 결과를 제외합니다.
+
+## matcher
+
+`match`는 부분 문자열, `regex`는 정규식으로 검사합니다. `normalization: nfc`는 유니코드 NFC를 적용하며 `none`은 입력을 그대로 사용합니다.
+
+### match
+
+<ReferenceTable section="match" />
+
+### regex
+
+<ReferenceTable section="regex" />
+
+## 인자 선택자
+
+<ReferenceTable section="selector" />
+
+`argument`와 `arguments`는 상호 배타적이고 `scopes: [tool.arguments]`에서만 허용됩니다. 단수형은 `*`를 문자 그대로, 복수형은 배열 인덱스 하나에 대한 와일드카드로 처리합니다. 키 내의 `~`는 `~0`, `/`는 `~1`로 인코딩합니다. [Notion 예제](../tools/)를 확인하세요.
+
+## 교정 및 테스트
+
+<ReferenceTable section="announce" />
+
+<ReferenceTable section="tests" />
+
+양성 예제는 일치하고 음성 예제는 통과해야 합니다. 로더가 실제 매칭 결과를 검증합니다. [JSON Schema 정본](https://github.com/miyu4u/hermes-guiderails/blob/main/src/guiderails/schemas/pattern-set.v1.schema.json)

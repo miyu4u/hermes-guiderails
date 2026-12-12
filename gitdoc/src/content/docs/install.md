@@ -8,8 +8,8 @@ Start with [Hermes Agent](https://github.com/NousResearch/hermes-agent), Git and
 ## Create a test profile
 
 ```sh
-git clone https://github.com/miyu4u/hermes-guide-rails.git
-cd hermes-guide-rails
+git clone https://github.com/miyu4u/hermes-guiderails.git
+cd hermes-guiderails
 checkout=$(pwd -P)
 revision=$(git rev-parse HEAD)
 git show --stat "$revision"
@@ -42,3 +42,7 @@ cp -n examples/config.yaml "$profile_home/guiderails/config.yaml"
 ```
 
 The copy preserves an existing file. Merge settings by key if needed. Open a new Hermes session after changing configuration. Continue to [your first rule](../first-rule/).
+
+## When using an existing configuration
+
+The repository's `examples/config.yaml` explicitly selects `observe` for response mode. With the runtime defaults, omitting `response.mode` inherits the profile mode. Merge the keys you need using the [configuration reference](../config-spec/).

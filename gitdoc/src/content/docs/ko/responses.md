@@ -34,8 +34,8 @@ Hermes에 최종 응답에 `[TBD]`를 넣도록 요청하세요. `observe`는 �
 
 > This reply was withheld because it violated a Guiderails rule.
 
-검증된 native Codex Responses 경로에서는 재전송할 최종 메시지의 평문 항목 제거도 시도합니다. 감사 기록에서 처리 결과를 별도로 확인하세요. 이미 스트리밍한 텍스트는 화면에 남습니다. [응답 처리 조건](https://github.com/miyu4u/hermes-guide-rails/blob/main/docs/RESPONSES.md)
+검증된 native Codex Responses 경로에서는 재전송할 최종 메시지의 평문 항목 제거도 시도합니다. 감사 기록에서 처리 결과를 별도로 확인하세요. 이미 스트리밍한 텍스트는 화면에 남습니다. [응답 처리 조건](https://github.com/miyu4u/hermes-guiderails/blob/main/docs/RESPONSES.md)
 
 ## 평문 추론
 
-검증된 Hermes 빌드의 프로세스 내부 OpenAI Chat Completions 경로에서 지원합니다. `advisory`는 원문을 유지하고 규칙 ID를 기록합니다. `strict`는 일치하는 평문 후보를 제거합니다. Codex와 서명된 데이터, 내부 형식을 읽을 수 없는 데이터는 대상에서 제외합니다. [추론 처리 조건](https://github.com/miyu4u/hermes-guide-rails/blob/main/docs/REASONING.md)
+검증된 Hermes 빌드의 프로세스 내부 OpenAI Chat Completions 경로에서 지원합니다. `advisory`는 원문을 유지하고 규칙 ID를 기록합니다. `strict`는 일치하는 평문 후보를 제거합니다. Codex와 서명된 데이터, 내부 형식을 읽을 수 없는 데이터는 대상에서 제외합니다. [추론 처리 조건](https://github.com/miyu4u/hermes-guiderails/blob/main/docs/REASONING.md)

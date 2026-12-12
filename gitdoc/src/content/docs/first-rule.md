@@ -25,7 +25,7 @@ rules:
       normalization: nfc
     edit_policy: whole_result
     announce:
-      instruction: Replace the marker with the confirmed date.
+      instruction: Replace the marker with the confirmed date. Ask the user if the date is unknown.
     tests:
       positive: ["Release: [TBD]"]
       negative: ["Release: Nov 30"]
@@ -54,3 +54,9 @@ Enter these commands individually in Hermes. A positive case must match and a ne
 ## Revise a rule
 
 Keep the ID unique across files and increment `revision` on changes. `match` searches for a substring. For `regex` use `pattern` and `flags` (for example `[IGNORECASE]`) in place of `value` and `case_sensitive`. Both accept `normalization: none` or `nfc`. Run reload and test again.
+
+## Verify the result
+
+Use a new file path for the first request. Compare the `BLOCKED` event, absence of the target file, and correction on the next eligible request. The second request should create the file with exactly `Release: Nov 30`. If the model does not call the named tool or targets another file, repeat the step with the tool and path explicitly specified. November 30 is the date explicitly confirmed by the user in the second request.
+
+[Rule drafting and approval](../rule-management/) · [Real use cases](../use-cases/)

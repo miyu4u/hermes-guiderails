@@ -1,6 +1,6 @@
 # Guiderails for Hermes Agent
 
-[한국어](README.ko.md)
+[한국어](README.ko.md) · [Documentation](https://miyu4u.github.io/hermes-guiderails/) · [한국어 문서](https://miyu4u.github.io/hermes-guiderails/ko/)
 
 ## Introduction
 
@@ -110,14 +110,14 @@ Use Linux or macOS with [Hermes Agent](https://github.com/NousResearch/hermes-ag
 **Copyable agent handoff**
 
 ```text
-Install Guiderails into my local Hermes profile <profile>. Clone https://github.com/miyu4u/hermes-guide-rails.git, inspect plugin.yaml, __init__.py and src/guiderails, and record the reviewed HEAD. Use hermes --version and hermes --profile <profile> config path to confirm the runtime and profile home. Follow this README to install from that local checkout at the reviewed SHA. Report the profile path, installed revision, activation, and dependency/load check. Preserve existing profile configuration and rules. Use the examples in a test profile.
+Install Guiderails into my local Hermes profile <profile>. Clone https://github.com/miyu4u/hermes-guiderails.git, inspect plugin.yaml, __init__.py and src/guiderails, and record the reviewed HEAD. Use hermes --version and hermes --profile <profile> config path to confirm the runtime and profile home. Follow this README to install from that local checkout at the reviewed SHA. Report the profile path, installed revision, activation, and dependency/load check. Preserve existing profile configuration and rules. Use the examples in a test profile.
 ```
 
 Clone and review the committed files.
 
 ```sh
-git clone https://github.com/miyu4u/hermes-guide-rails.git
-cd hermes-guide-rails
+git clone https://github.com/miyu4u/hermes-guiderails.git
+cd hermes-guiderails
 checkout=$(pwd -P)
 revision=$(git rev-parse HEAD)
 git show --stat "$revision"

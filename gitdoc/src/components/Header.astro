@@ -11,7 +11,7 @@ const label = lang === 'ko' ? '문서 메뉴' : 'Documentation menu';
 <div class="navigation">
   <Header />
   <div class:list={['print:hidden', { 'sl-hidden md:sl-flex': hasSidebar }]}>
-    <button popovertarget="docs-menu" aria-label={label}>
+    <button popovertarget="docs-menu" aria-label={label} aria-controls="docs-menu">
       <Icon name="bars" size="1.4rem" />
     </button>
     <nav id="docs-menu" popover="auto" aria-label={label}>
@@ -59,6 +59,7 @@ const label = lang === 'ko' ? '문서 메뉴' : 'Documentation menu';
     background: var(--sl-color-bg);
     color: var(--sl-color-text);
     box-shadow: var(--sl-shadow-lg);
+    overflow-y: auto;
     overscroll-behavior: contain;
   }
   .menu-heading {

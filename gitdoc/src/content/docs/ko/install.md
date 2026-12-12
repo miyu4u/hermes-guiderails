@@ -8,8 +8,8 @@ Linux 또는 macOS에 [Hermes Agent](https://github.com/NousResearch/hermes-agen
 ## 테스트 프로필 만들기
 
 ```sh
-git clone https://github.com/miyu4u/hermes-guide-rails.git
-cd hermes-guide-rails
+git clone https://github.com/miyu4u/hermes-guiderails.git
+cd hermes-guiderails
 checkout=$(pwd -P)
 revision=$(git rev-parse HEAD)
 git show --stat "$revision"
@@ -42,3 +42,7 @@ cp -n examples/config.yaml "$profile_home/guiderails/config.yaml"
 ```
 
 기존 파일이 있으면 복사를 건너뜁니다. 필요한 설정을 키별로 병합하세요. 설정 파일을 변경하면 Hermes 세션을 새로 여세요. 다음 단계: [첫 규칙 작성](../first-rule/).
+
+## 기존 설정 파일 사용 시
+
+저장소의 `examples/config.yaml`은 응답 검사 모드를 명시적으로 `observe`로 지정합니다. 런타임 기본값에서는 `response.mode`를 생략하면 프로필 모드를 상속합니다. [설정 명세](../config-spec/)를 기준으로 필요한 항목을 병합하세요.
