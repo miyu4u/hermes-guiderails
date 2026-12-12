@@ -1,0 +1,43 @@
+---
+title: Guiderails
+description: Guiderails is a Hermes Agent plugin that detects and corrects rule violations at runtime.
+template: splash
+hero:
+  tagline: Guiderails is a Hermes Agent plugin that uses your rules to detect and correct unwanted behavior at runtime.
+  image:
+    file: ../../assets/trace.svg
+    alt: 'Example: the model replaces [TBD] with November 30 and retries the write.'
+  actions:
+    - text: Documentation
+      link: ./documentation/
+      icon: right-arrow
+    - text: Install Guiderails
+      link: ./install/
+      variant: secondary
+---
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+## What should Guiderails check?
+
+<CardGrid>
+  <Card title="Files and tool calls" icon="document">
+    Check the whole file after an edit, or select just the text a tool will send to Notion.
+
+    [Choose an inspection target](./tools/)
+  </Card>
+  <Card title="Model output" icon="comment">
+    Add a warning to a final reply and learn which providers support plaintext reasoning checks.
+
+    [Configure output checks](./responses/)
+  </Card>
+  <Card title="Profile settings" icon="setting">
+    Choose between observing matches and blocking calls. Set a per-rule limit for each session.
+
+    [Read the defaults](./configuration/)
+  </Card>
+  <Card title="Session history" icon="list-format">
+    Trace a decision from the status line to the audit log and diagnose missing matches.
+
+    [Troubleshoot a session](./operations/)
+  </Card>
+</CardGrid>

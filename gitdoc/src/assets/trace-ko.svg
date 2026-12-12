@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 322" fill="none" lang="ko">
+  <title>배포 일정의 임시 표식을 날짜로 고쳐 다시 쓰는 과정</title>
+  <rect x="1" y="1" width="478" height="320" rx="22" fill="#101f26" stroke="#38515c"/>
+  <g font-family="monospace, sans-serif" font-size="15" fill="#abc1c9">
+    <text x="28" y="37" letter-spacing="2">예시 / 도구 호출 교정</text>
+    <path stroke="#30454c" d="M0 58H480"/>
+    <path stroke="#6dddbd" stroke-width="2" d="M42 100V250"/>
+    <circle cx="42" cy="100" r="8" fill="#101f26" stroke="#9bb5c4" stroke-width="3"/>
+    <circle cx="42" cy="173" r="8" fill="#101f26" stroke="#ffbf79" stroke-width="3"/>
+    <circle cx="42" cy="250" r="9" fill="#6dddbd"/>
+    <path stroke="#101f26" stroke-width="2" d="m37 250 4 4 6-8"/>
+    <text x="72" y="94">write_file</text><text x="72" y="119" fill="#fff">배포 일정: <tspan fill="#ffbf79">[TBD]</tspan></text>
+    <text x="72" y="168" fill="#ffbf79">docs.no-tbd</text><text x="72" y="193" fill="#fff">확정된 날짜를 적어 주세요.</text>
+    <text x="72" y="245" fill="#6dddbd">write_file · 재시도</text><text x="72" y="270" fill="#fff">배포 일정: 11월 30일</text>
+    <path stroke="#6dddbd" stroke-width="3" stroke-linecap="round" d="M414 28h34m-21 8h21"/>
+  </g>
+</svg>
