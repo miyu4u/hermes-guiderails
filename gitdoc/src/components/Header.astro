@@ -1,0 +1,72 @@
+---
+import Header from '@astrojs/starlight/components/Header.astro';
+import SidebarSublist from '@astrojs/starlight/components/SidebarSublist.astro';
+import MobileMenuFooter from '@astrojs/starlight/components/MobileMenuFooter.astro';
+import { Icon } from '@astrojs/starlight/components';
+
+const { sidebar, hasSidebar, siteTitleHref, lang } = Astro.locals.starlightRoute;
+const label = lang === 'ko' ? '문서 메뉴' : 'Documentation menu';
+---
+
+<div class="navigation">
+  <Header />
+  <div class:list={['print:hidden', { 'sl-hidden md:sl-flex': hasSidebar }]}>
+    <button popovertarget="docs-menu" aria-label={label} aria-controls="docs-menu">
+      <Icon name="bars" size="1.4rem" />
+    </button>
+    <nav id="docs-menu" popover="auto" aria-label={label}>
+      <div class="menu-heading">
+        <a href={siteTitleHref}>{lang === 'ko' ? '홈' : 'Home'}</a>
+        <button popovertarget="docs-menu" popovertargetaction="hide"
+          aria-label={lang === 'ko' ? '메뉴 닫기' : 'Close menu'}>
+          <Icon name="close" size="1.25rem" />
+        </button>
+      </div>
+      <SidebarSublist sublist={sidebar} />
+      {!hasSidebar && <div class="md:sl-hidden"><MobileMenuFooter /></div>}
+    </nav>
+  </div>
+</div>
+
+<style>
+  .navigation {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    height: 100%;
+  }
+  button {
+    display: grid;
+    place-items: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    margin-inline-start: 0.5rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.75rem;
+    background: var(--sl-color-bg);
+    color: var(--sl-color-white);
+    cursor: pointer;
+  }
+  button:hover, button:focus-visible { background: var(--sl-color-accent-low); }
+  nav {
+    inset: var(--sl-nav-height) var(--sl-nav-pad-x) auto auto;
+    margin: 0;
+    width: min(22rem, 100vw - 2 * var(--sl-nav-pad-x));
+    max-height: calc(100dvh - var(--sl-nav-height) - 1rem);
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 1rem;
+    background: var(--sl-color-bg);
+    color: var(--sl-color-text);
+    box-shadow: var(--sl-shadow-lg);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .menu-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.75rem;
+  }
+  .menu-heading a { color: var(--sl-color-text-accent); font-weight: 600; }
+</style>

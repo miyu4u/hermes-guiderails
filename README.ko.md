@@ -1,6 +1,6 @@
 # Hermes Agent용 Guiderails
 
-[English](README.md)
+[English](README.md) · [한국어 문서](https://miyu4u.github.io/hermes-guiderails/ko/) · [Documentation](https://miyu4u.github.io/hermes-guiderails/)
 
 ## 소개
 
@@ -104,19 +104,19 @@ Submit the corrected call in the same turn or continue with independent read ope
 
 ## 설치
 
-Linux 또는 macOS에 [Hermes Agent](https://github.com/NousResearch/hermes-agent)를 설치한 환경에서 사용합니다. 네이티브 응답·reasoning 시험 기준은 Python 3.14.9와 Hermes `a428f5344f777ccafe389c79d5b09384abef1437`입니다. Hermes 플러그인 ID는 `guiderails`입니다.
+Linux 또는 macOS에 [Hermes Agent](https://github.com/NousResearch/hermes-agent)를 설치한 환경에서 사용합니다. 시험에 사용한 Hermes 리비전과 Python 버전은 [네이티브 출력 검사 검증 환경](docs/verified-output-environment.json) 및 [검증 절차](docs/VALIDATION.md)에서 확인하세요. Hermes 플러그인 ID는 `guiderails`입니다.
 
 **복사해서 에이전트에 전달**
 
 ```text
-로컬 Hermes 프로필 <profile>에 Guiderails를 설치해줘. https://github.com/miyu4u/hermes-guide-rails.git 을 클론하고 plugin.yaml, __init__.py, src/guiderails를 검토한 뒤 HEAD를 기록해. hermes --version 및 hermes --profile <profile> config path로 런타임과 프로필 경로를 확인해 줘. 이 README에 따라 검토한 로컬 클론의 SHA로 설치해줘. 프로필 경로, 설치 리비전, 활성 상태, 의존성 및 로드 확인 결과를 알려줘. 기존 프로필의 설정과 규칙은 보존하고 예시는 테스트 프로필에서 사용해 줘.
+로컬 Hermes 프로필 <profile>에 Guiderails를 설치해줘. https://github.com/miyu4u/hermes-guiderails.git 을 클론하고 plugin.yaml, __init__.py, src/guiderails를 검토한 뒤 HEAD를 기록해. hermes --version 및 hermes --profile <profile> config path로 런타임과 프로필 경로를 확인해 줘. 이 README에 따라 검토한 로컬 클론의 SHA로 설치해줘. 프로필 경로, 설치 리비전, 활성 상태, 의존성 및 로드 확인 결과를 알려줘. 기존 프로필의 설정과 규칙은 보존하고 예시는 테스트 프로필에서 사용해 줘.
 ```
 
 저장소를 클론하고 커밋된 파일을 검토합니다.
 
 ```sh
-git clone https://github.com/miyu4u/hermes-guide-rails.git
-cd hermes-guide-rails
+git clone https://github.com/miyu4u/hermes-guiderails.git
+cd hermes-guiderails
 checkout=$(pwd -P)
 revision=$(git rev-parse HEAD)
 git show --stat "$revision"

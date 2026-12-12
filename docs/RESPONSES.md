@@ -12,6 +12,8 @@
 
 ## 검증한 native 계약
 
+아래 SHA와 Python 버전은 이 계약의 원 검증 환경입니다. 현재 공개 기준은 [검증 환경 정본](verified-output-environment.json)에서 관리합니다.
+
 검증 대상은 Hermes **`a428f5344f777ccafe389c79d5b09384abef1437`**, Python **3.14.9**, in-process plugin, 일반 **Codex Responses** conversation loop(`api_mode: codex_responses`)입니다. SHA는 테스트의 호환성 경계이며 실행 시 Git SHA를 강제 검사하지 않습니다.
 
 1. `agent/turn_response_intake.py`는 응답을 정규화하고 assistant row 생성·저장 전에 `post_api_request`를 호출합니다. `assistant_message`는 실행 중인 `agent.transports.types.NormalizedResponse` 객체입니다. 별도 `response` 인자는 민감 정보를 정리한 관찰용 dictionary입니다.

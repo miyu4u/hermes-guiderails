@@ -1,0 +1,63 @@
+---
+title: YAML rule specification
+description: Version 1 rule file keys, types, selectors and matching examples.
+---
+import ReferenceTable from '../../components/ReferenceTable.astro';
+
+Save rules under `<profile-home>/guiderails/patterns/*.yaml` and apply changes with `/guiderails reload`. The reference below is generated from the v1 JSON Schema. The YAML loader rejects duplicate/non-string keys, anchors, aliases, and explicit tags; nesting is limited to 32 containers by the runtime YAML loader. The manager permits empty `rules: []` files and snapshots; ordinary engine loading and new proposals require at least one rule.
+
+```yaml
+schema_version: 1
+rules:
+  - id: docs.release-date
+    revision: 1
+    enabled: true
+    description: Release notes need a date.
+    priority: 80
+    scopes: [artifact.text]
+    matcher:
+      type: regex
+      pattern: '^Release: +TBD$'
+      flags: [MULTILINE, IGNORECASE]
+      normalization: nfc
+    edit_policy: whole_result
+    announce:
+      instruction: Replace TBD with the confirmed release date.
+    tests:
+      positive: ['Release: tbd']
+      negative: ['Release: Nov 30']
+```
+
+## Document and rule structure
+
+<ReferenceTable section="document" />
+
+<ReferenceTable section="rule" />
+
+Rule IDs must be unique across files. Increment `revision` when a rule changes. `tool.result` is a standalone scope; check [supported features](../support/) for active Hermes hooks. `edit_policy` controls standalone `inspect_edit`; the Hermes file hook checks the whole candidate. `keep: false` omits a rejected call and result from supported follow-up requests.
+
+## matcher
+
+`match` searches for a substring; `regex` uses a regular expression. `normalization: nfc` applies Unicode NFC; `none` keeps the supplied input.
+
+### match
+
+<ReferenceTable section="match" />
+
+### regex
+
+<ReferenceTable section="regex" />
+
+## Argument selectors
+
+<ReferenceTable section="selector" />
+
+`argument` and `arguments` are mutually exclusive and require `scopes: [tool.arguments]`. The singular form treats `*` literally; the plural form matches one array index. Encode `~` as `~0` and `/` within keys as `~1`. See the [Notion example](../tools/).
+
+## Correction and tests
+
+<ReferenceTable section="announce" />
+
+<ReferenceTable section="tests" />
+
+Positive examples must match and negative examples must pass. The loader verifies actual matcher outcomes. [Authoritative JSON Schema](https://github.com/miyu4u/hermes-guiderails/blob/main/src/guiderails/schemas/pattern-set.v1.schema.json)

@@ -1,0 +1,47 @@
+---
+title: 런타임 규칙 검사
+description: Guiderails는 Hermes Agent의 도구 호출과 모델 출력을 YAML 규칙으로 검사하고 차단 및 교정 안내를 제공하는 오픈소스 플러그인입니다.
+template: splash
+hero:
+  tagline: Guiderails는 Hermes Agent가 하지 말아야 할 행동을 사용자 규칙에 따라 런타임에 감지하고 교정하는 플러그인입니다.
+  image:
+    file: ../../../assets/trace-ko.svg
+    alt: '예시: 모델이 [TBD]를 11월 30일로 바꾸고 파일 쓰기를 다시 요청합니다.'
+  actions:
+    - text: 문서 보기
+      link: ./documentation/
+      icon: right-arrow
+    - text: Guiderails 설치
+      link: ./install/
+      variant: secondary
+---
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+## 무엇을 검사할까요?
+
+<CardGrid>
+  <Card title="파일과 도구 호출" icon="document">
+    편집 후 파일 전체를 검사하거나 Notion에 전달할 새 문장만 골라 검사합니다.
+
+    [검사 대상 선택](./tools/)
+  </Card>
+  <Card title="모델 출력" icon="comment">
+    최종 응답에 경고를 덧붙이고 평문 추론 검사를 지원하는 경로를 확인합니다.
+
+    [출력 검사 설정](./responses/)
+  </Card>
+  <Card title="프로필 설정" icon="setting">
+    감지 기록과 호출 차단 중에서 동작을 선택하고 세션별 거절 횟수를 정합니다.
+
+    [기본값 확인](./configuration/)
+  </Card>
+  <Card title="세션 기록" icon="list-format">
+    상태 표시와 감사 기록을 대조하고 예상한 규칙이 작동하지 않은 원인을 찾습니다.
+
+    [세션 진단](./operations/)
+  </Card>
+</CardGrid>
+
+## 실제 활용 사례
+
+[Notion 편집, TypeScript 로거, 문서 규칙의 활용 사례](./use-cases/)와 [규칙 초안 및 승인](./rule-management/)을 확인하세요.

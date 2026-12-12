@@ -1,0 +1,46 @@
+---
+title: Documentation
+description: Learn how to install Guiderails, select inputs and understand Hermes decisions.
+---
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+Guiderails connects a pattern to a correction. A rule names the text to inspect, describes a match and tells Hermes Agent how to revise the next attempt. Each Hermes profile has its own settings, rules and history.
+
+## Run your first check
+
+Check [supported environments and features](../support/) for your Hermes runtime and provider.
+
+Start with a test profile. By the end of these two steps you can trace a rejected file write, correct its release date and verify what reached disk.
+
+<CardGrid>
+  <LinkCard href="../install/" title="1. Install Guiderails" description="Pin a revision and check the hooks with Hermes doctor." />
+  <LinkCard href="../first-rule/" title="2. Write a rule" description="Save docs.no-tbd and test matching and corrected text." />
+</CardGrid>
+
+## Choose the text to inspect
+
+A tool call and a reply can contain the same phrase. Choose a scope based on where the phrase will appear. For example, a file rule can catch a placeholder while allowing the model to discuss it in chat.
+
+<CardGrid>
+  <LinkCard href="../tools/" title="Files and tool calls" description="Compare artifact.text with tool.arguments using a Notion edit." />
+  <LinkCard href="../responses/" title="Replies and reasoning" description="Enable assistant.text or assistant.reasoning for a profile." />
+</CardGrid>
+
+## Understand a decision
+
+If a matching call went through, start with the [inspection lifecycle](../architecture/). Then check the session count and mode against the recorded event.
+
+<CardGrid>
+  <LinkCard href="../configuration/" title="Profile settings" description="Set the mode, rejection limit and history options." />
+  <LinkCard href="../operations/" title="Troubleshooting" description="Read notices, reload rules and find decisions in the audit log." />
+</CardGrid>
+
+## File specifications
+
+- [YAML rule specification](../yaml-spec/) — matchers, scopes, selectors and test cases.
+- [Config specification](../config-spec/) — defaults, types and ranges for `config.yaml`.
+
+## Rule management and use cases
+
+- [Propose and approve rules](../rule-management/) — draft a rule from a natural-language request and review it before activation.
+- [Use cases](../use-cases/) — files, Notion MCP, and TypeScript projects.

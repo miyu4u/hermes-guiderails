@@ -1,0 +1,43 @@
+---
+title: Config specification
+description: Version 1 config.yaml defaults, limits and template options.
+---
+import ReferenceTable from '../../components/ReferenceTable.astro';
+
+Configuration file: `<profile-home>/guiderails/config.yaml`. Missing files use defaults. Nested sections merge by key; start a fresh Hermes runtime after edits. The tables below are generated at build time from the Python runtime defaults and validation schema.
+
+## Example profile
+
+Block up to two matching calls per rule and session. Display warnings for matching final replies when a rule includes `assistant.text`.
+
+```yaml
+schema_version: 1
+mode: strict
+max_rejections: 2
+response:
+  enabled: true
+  mode: observe
+limits:
+  regex_timeout_ms: 20
+logging:
+  excerpts: false
+  max_outbox: 10000
+```
+
+## Runtime settings
+
+<ReferenceTable section="config" />
+
+The internal default `null` for `response.mode` means inherit the profile mode. Omit this key in the YAML to inherit it. `context_mode`, `display.on_interrupt`, `retry.*`, and `semantic.enabled` are schema-validated settings; actual rejected-call history and retries follow rule `keep`, profile `max_rejections`, and model behavior.
+
+## guidance_templates
+
+Map message keys to nonempty strings. The default is an empty mapping, which selects built-in text. Include all listed placeholders by name. Escape literal braces as `{{` and `}}`.
+
+- `correction`: `{rule_id}`, `{description}`, `{instruction}`, `{continuation}`
+- `warning`: `{rule_id}`, `{description}`, `{instruction}`
+- Plain messages: `continuation`, `ambiguous_file_format`, `ambiguous_or_fuzzy_edit`, `inspection_rejection`, `invalid_tool_payload`, `human_approval_required`
+
+Invalid template entries log an error and use their built-in text. Unknown template names are ignored. Unknown keys elsewhere in the config fail validation.
+
+[Runtime source](https://github.com/miyu4u/hermes-guiderails/blob/main/src/guiderails/config.py) · [Profile settings](../configuration/)
