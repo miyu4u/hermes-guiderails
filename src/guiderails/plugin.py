@@ -91,6 +91,7 @@ class PluginRuntime:
         self._lock = threading.RLock()
         self._continuation = ModelContinuation()
         self._reasoning_support = None
+        self._reported_host_status = None
         self._announcer = Announcer(
             [InkTranscriptChannel(ctx, home=self.home), PostMessageChannel(ctx)] if channels is None else channels,
             is_active=lambda: not self._closed and self._scope_matches(),
@@ -154,16 +155,28 @@ class PluginRuntime:
         if self._config.response_enabled and self._config.response_mode == 'strict':
             self.post_api_request(**metadata)
 
+    def _record_reasoning(self, record, *args):
+        try:
+            record(*args)
+        except StorageError as exc:
+            if str(exc) != 'outbox_limit':
+                raise
+            self.manager.audit.flush()
+            record(*args)
+
     def observe_reasoning_delta(self, *, kind='', delta='', session_id='', turn_id='', **_metadata):
         if kind != 'reasoning' or not delta:
             return
         try:
             with self._lock:
-                self.manager.store.record_event('reasoning_stream_observed', {
+                manager = self.manager
+                self._record_reasoning(manager.store.record_event, 'reasoning_stream_observed', {
                     'session_id': session_id, 'turn_id': turn_id, 'surface': REASONING_SCOPE,
                     'decision': 'already_emitted', 'display_action_applied': 'not_retracted',
                     'displayed_chars': len(delta), 'timestamp_utc': utc_now(),
                 })
+                if manager.store.outbox_count() >= min(128, manager.store.max_outbox):
+                    manager.audit.flush()
         except Exception as exc:
             logger.warning('Guiderails reasoning stream audit failed: %s', _error_code(exc))
 
@@ -191,11 +204,18 @@ class PluginRuntime:
                                    ','.join(result.fields))
                 elif result.status in ('inspection_failed', 'action_failed'):
                     logger.warning('Guiderails reasoning processing: %s', result.status)
+                unavailable = result.status in ('unsupported_host', 'unsupported_isolation')
+                if unavailable and self._reported_host_status == result.status:
+                    if manager.store.outbox_count():
+                        manager.audit.flush()
+                    return
                 if result.hits:
                     context['decision_rule_id'] = result.hits[0].rule_id
-                    manager.store.record_detection(context, result.hits)
+                    self._record_reasoning(manager.store.record_detection, context, result.hits)
                 else:
-                    manager.store.record_event('reasoning_checked', context)
+                    self._record_reasoning(manager.store.record_event, 'reasoning_checked', context)
+                self._reported_host_status = result.status if unavailable else None
+                manager.audit.flush()
         except Exception as exc:
             logger.warning('Guiderails reasoning audit or processing failed: %s', _error_code(exc))
 

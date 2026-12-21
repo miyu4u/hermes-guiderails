@@ -14,6 +14,25 @@ from e2e import test_core_integration as core
 
 @unittest.skipUnless(core.CORE_AVAILABLE, 'requires the native Hermes runtime')
 class ReasoningTests(unittest.TestCase):
+    def test_reasoning_outbox_recovers_and_coalesces_host_errors(self):
+        with self.fixture('reasoning: {enabled: true}\nlogging: {max_outbox: 2}\n') as (_, _, runtime):
+            store = runtime.manager.store
+            for _ in range(2):
+                store.record_event('reasoning_checked', {'decision': 'old'})
+            runtime._reasoning_support = 'unsupported_host'
+            for _ in range(5):
+                runtime.inspect_response_reasoning(assistant_message=object())
+            self.assertEqual(store.outbox_count(), 0)
+            self.assertEqual([e['decision'] for e in store.report()].count('unsupported_host'), 1)
+
+    def test_reasoning_outbox_batches_stream(self):
+        with self.fixture('reasoning: {enabled: true}\nlogging: {max_outbox: 2}\n') as (_, _, runtime):
+            for _ in range(5):
+                runtime.observe_reasoning_delta(kind='reasoning', delta='x')
+            runtime.inspect_response_reasoning()
+            self.assertEqual(runtime.manager.store.outbox_count(), 0)
+            self.assertEqual(len(runtime.manager.store.report()), 6)
+
     def fixture(self, *args, **kwargs):
         return core.CoreIntegrationTests().fixture(*args, **kwargs)
 

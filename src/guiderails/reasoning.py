@@ -16,6 +16,15 @@ HOST_FILES = {
 }
 
 
+# Hermes a6a705983d77be85fa50121eb5f7768f4f6c321d
+CURRENT_HOST_FILES = {
+    **HOST_FILES,
+    'turn_response_intake.py': 'b04684a8e5e4840aa5b1182e900069752462712ef21945dc74e41af215110436',
+    'turn_truncation.py': '3dc20404409d2c9d3bac449bcdaed56382b3f8a0694222a6fa638c0c4cd6b07a',
+    'transports/chat_completions.py': '52d92390a464697be436b65259b250bb34b6944038ea9a0e05ac921432fc92c3',
+}
+
+
 def host_status():
     """Check the installed contract on each load, including profile isolation."""
     try:
@@ -27,8 +36,8 @@ def host_status():
         if module_file is None:
             return 'unsupported_host'
         root = Path(module_file).resolve().parents[1]
-        if any(hashlib.sha256((root / name).read_bytes()).hexdigest() != digest
-               for name, digest in HOST_FILES.items()):
+        actual = {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in HOST_FILES}
+        if actual not in (HOST_FILES, CURRENT_HOST_FILES):
             return 'unsupported_host'
         return 'supported'
     except (ImportError, OSError, ValueError):
