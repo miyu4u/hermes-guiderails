@@ -1,6 +1,6 @@
 """Validated rule snapshots and bounded matching with original Unicode offsets."""
 from bisect import bisect_right
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 import hashlib
 import json
@@ -16,7 +16,7 @@ import unicodedata
 
 import regex
 
-from .config import DEFAULTS
+from .config import LIMIT_DEFAULTS
 from .rules import PatternError, parse
 
 
@@ -31,19 +31,21 @@ RESOURCE_LIMITS = frozenset({
 _RULE_WINDOW = 4
 _WORKERS = ThreadPoolExecutor(max_workers=8, thread_name_prefix='guiderails-rule')
 _SLOTS = BoundedSemaphore(8)
+_Span = tuple[int, int]
+_NormalizationCache = dict[tuple[bool, bool], tuple[str, list[_Span] | None]]
 
 
 @dataclass(frozen=True)
 class Limits:
-    max_candidate_bytes: int = DEFAULTS['limits']['max_candidate_bytes']
-    max_rules: int = DEFAULTS['limits']['max_rules']
-    max_pattern_chars: int = DEFAULTS['limits']['max_pattern_chars']
-    max_hits: int = DEFAULTS['limits']['max_hits']
-    diff_timeout_ms: float = DEFAULTS['limits']['diff_timeout_ms']
-    regex_timeout_ms: float = DEFAULTS['limits']['regex_timeout_ms']
-    max_inspection_ms: float = DEFAULTS['limits']['max_inspection_ms']
-    compile_timeout_seconds: float = DEFAULTS['limits']['compile_timeout_seconds']
-    max_document_bytes: int = DEFAULTS['limits']['max_document_bytes']
+    max_candidate_bytes: int = LIMIT_DEFAULTS['max_candidate_bytes']
+    max_rules: int = LIMIT_DEFAULTS['max_rules']
+    max_pattern_chars: int = LIMIT_DEFAULTS['max_pattern_chars']
+    max_hits: int = LIMIT_DEFAULTS['max_hits']
+    diff_timeout_ms: float = LIMIT_DEFAULTS['diff_timeout_ms']
+    regex_timeout_ms: float = LIMIT_DEFAULTS['regex_timeout_ms']
+    max_inspection_ms: float = LIMIT_DEFAULTS['max_inspection_ms']
+    compile_timeout_seconds: float = LIMIT_DEFAULTS['compile_timeout_seconds']
+    max_document_bytes: int = LIMIT_DEFAULTS['max_document_bytes']
 
     def __post_init__(self):
         for value in self.__dict__.values():
@@ -114,7 +116,7 @@ def _canonical_units(text):
 
 def normalized(text, nfc, fold=False, *, check=None):
     value = unicodedata.normalize('NFC', text) if nfc else text
-    mapping = None
+    mapping: list[_Span] | None = None
     if check is not None:
         check()
     if value != text:
@@ -132,7 +134,7 @@ def normalized(text, nfc, fold=False, *, check=None):
             # Canonical equivalents have identical ordered decompositions.
             source = _canonical_units(original)
             target = _canonical_units(piece)
-            positions = [[] for _ in piece]
+            positions: list[list[int]] = [[] for _ in piece]
             for (_, _, source_index), (_, _, target_index) in zip(source, target):
                 positions[target_index].append(match.start() + source_index)
             mapping.extend((min(indices), max(indices) + 1) for indices in positions)
@@ -288,7 +290,7 @@ class RuleEngine:
             raise InspectionError('inspection_deadline')
         if mapping is None:
             return spans
-        original_spans = {}
+        original_spans: dict[_Span, None] = {}
         for start, end in spans:
             if time.monotonic() > deadline:
                 raise InspectionError('inspection_deadline')
@@ -337,7 +339,9 @@ class RuleEngine:
             return (Hit(rule['id'], start, end, text.count('\n', 0, start) + 1,
                         start - text.rfind('\n', 0, start), rule['announce']['instruction'], field_path,
                         keep=rule.get('keep', True), description=rule['description']),)
-        hits, cache, seen = [], {}, set()
+        hits: list[Hit] = []
+        cache: _NormalizationCache = {}
+        seen: set[_Span] = set()
         newlines = [-1] + [index for index, char in enumerate(text) if char == '\n']
         for rule, pattern in applicable:
             for start, end in self._matches(text, rule, pattern, deadline, cache):
@@ -358,13 +362,13 @@ class RuleEngine:
         # Only submit a small window, so early matches leave most rules unscheduled.
         # Running native searches cannot be cancelled by Future.cancel; their timeout
         # remains in force while Python-side work observes stop.
-        completed = SimpleQueue()
-        pending = {}
+        completed: SimpleQueue[Future[list[_Span]]] = SimpleQueue()
+        pending: dict[Future[list[_Span]], dict] = {}
         stop = Event()
         rules = iter(applicable)
         next_rule = next(rules, None)
         resource_error = None
-        cache = {}
+        cache: _NormalizationCache = {}
 
         def run(rule, pattern):
             return self._matches(text, rule, pattern, deadline, cache, first=True, stop=stop)
@@ -437,7 +441,7 @@ class RuleEngine:
         blocks = json.loads(result.stdout)
         old_spans = {(hit.rule_id, hit.start, hit.end) for hit in previous}
         policies = {rule['id']: rule['edit_policy'] for rule in json.loads(selected.document)['rules']}
-        result = []
+        edited_hits: list[Hit] = []
         for hit in current:
             preexisting = False
             if policies[hit.rule_id] == 'introduced':
@@ -446,7 +450,7 @@ class RuleEngine:
                         offset = original - changed
                         preexisting = (hit.rule_id, hit.start + offset, hit.end + offset) in old_spans
                         break
-            result.append(replace(hit, preexisting=preexisting))
+            edited_hits.append(replace(hit, preexisting=preexisting))
         if time.monotonic() > deadline:
             raise InspectionError('inspection_deadline')
-        return tuple(result)
+        return tuple(edited_hits)

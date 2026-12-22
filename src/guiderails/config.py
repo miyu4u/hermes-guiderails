@@ -14,6 +14,12 @@ MAX_RECORD_BYTES = 256 * 1024 * 1024
 MIN_DATABASE_BYTES = 1024 * 1024
 INTEGER_LIMITS = {'max_candidate_bytes': 16777216, 'max_document_bytes': 16777216,
                   'max_rules': 1000, 'max_pattern_chars': 4096, 'max_hits': 10000}
+LIMIT_DEFAULTS = {
+    'max_candidate_bytes': 1048576, 'max_document_bytes': 1048576,
+    'max_rules': 1000, 'max_pattern_chars': 4096, 'max_hits': 10000,
+    'regex_timeout_ms': 20, 'max_inspection_ms': 1000,
+    'compile_timeout_seconds': 2, 'diff_timeout_ms': 1000,
+}
 DEFAULTS = {
     'schema_version': 1, 'mode': 'strict', 'effect_policy': 'pattern', 'context_mode': 'discard',
     'max_rejections': 3,
@@ -21,10 +27,7 @@ DEFAULTS = {
     'display': {'on_interrupt': 'mark'},
     'retry': {'max_retries': 3, 'max_turn_retries': 6, 'max_session_blocks': 3,
               'max_elapsed_seconds': 120},
-    'limits': {'max_candidate_bytes': 1048576, 'max_document_bytes': 1048576,
-               'max_rules': 1000, 'max_pattern_chars': 4096,
-               'max_hits': 10000, 'regex_timeout_ms': 20, 'max_inspection_ms': 1000,
-               'compile_timeout_seconds': 2, 'diff_timeout_ms': 1000},
+    'limits': LIMIT_DEFAULTS,
     'logging': {'rotate_bytes': 10485760, 'rotate_utc_daily': True, 'retention_days': 30,
                 'max_audit_bytes': 64 * 1024 * 1024, 'max_database_bytes': 512 * 1024 * 1024,
                 'max_archive_bytes': 209715200, 'excerpts': False, 'max_outbox': 10000,
@@ -56,7 +59,7 @@ CONFIG_SCHEMA = object_schema({
                             'max_session_blocks': {'type': 'integer', 'minimum': 0, 'maximum': 100},
                             'max_elapsed_seconds': {'type': 'number', 'exclusiveMinimum': 0, 'maximum': 86400}}),
     'limits': object_schema({name: (positive_integer(INTEGER_LIMITS[name]) if name in INTEGER_LIMITS
-                                   else {'type': 'number', 'exclusiveMinimum': 0, 'maximum': 60000}) for name in DEFAULTS['limits']}),
+                                   else {'type': 'number', 'exclusiveMinimum': 0, 'maximum': 60000}) for name in LIMIT_DEFAULTS}),
     'logging': object_schema({'rotate_bytes': positive_integer(1073741824), 'rotate_utc_daily': {'type': 'boolean'},
                               'max_audit_bytes': positive_integer(10737418240),
                               'max_database_bytes': {'type': 'integer', 'minimum': MIN_DATABASE_BYTES,
