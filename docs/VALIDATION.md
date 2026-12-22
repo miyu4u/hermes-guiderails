@@ -22,27 +22,19 @@ for category in unit integration; do
 done
 ```
 
-Native E2E는 [검증 환경 정본](verified-output-environment.json)의 Hermes SHA와 Python 버전을 사용합니다. `HERMES_CHECKOUT`에는 해당 SHA의 깨끗한 Hermes checkout을 지정하고 Hermes와 플러그인 의존성을 설치한 Python을 사용합니다. 두 값을 읽어 검증 환경을 고정합니다.
+Native E2E는 설치된 Hermes와 플러그인 의존성을 사용할 수 있는 Python으로 실행합니다.
 
 ```sh
-hermes_sha=$(python -c 'import json; print(json.load(open("docs/verified-output-environment.json"))["hermes_sha"])')
-expected_python=$(python -c 'import json; print(json.load(open("docs/verified-output-environment.json"))["python_version"])')
-actual_python=$(python -c 'import platform; print(platform.python_version())')
-if [ "$actual_python" != "$expected_python" ]; then
-  printf 'Expected Python %s, got %s\n' "$expected_python" "$actual_python" >&2
-  exit 1
-fi
 scratch=$(mktemp -d)
 TMPDIR="$scratch" TMP="$scratch" TEMP="$scratch" PYTHONPATH="$HERMES_CHECKOUT" \
-  python tests/run.py --category e2e --require-native \
-  --native-sha "$hermes_sha"
+  python tests/run.py --category e2e --require-native
 ```
 
 전체 인수 실행은 `--category e2e`를 빼고 필터 없이 수행합니다.
 
 [러너](../tests/run.py)는 세 임시 경로 변수가 같은 기존 디렉터리를 가리키는지 검사하고 홈과 Hermes 설정·캐시를 그 아래로 격리합니다. 자격증명 접미사가 붙은 환경 변수를 제거하고 Hermes의 지연 설치를 비활성화합니다.
 
-`--require-native`는 지정 SHA의 깨끗한 checkout과 네이티브 케이스 실행을 요구하고 skip을 실패로 처리합니다.
+`--require-native`는 실제 네이티브 케이스 실행을 요구하며 skip을 실패로 처리합니다. Git 정보는 실행 환경 기록에만 사용합니다.
 
 ## 테스트 케이스 정리
 
@@ -418,16 +410,9 @@ TMPDIR="$scratch" TMP="$scratch" TEMP="$scratch" PYTHONPATH="$HERMES_CHECKOUT" \
     - **단계 1:** checkout 상태를 조회합니다.
       - **기대 결과:** 두 경우 모두 `(None, False)`를 반환합니다.
     - **자동화 근거:** `test_rejects_non_checkout_and_git_failure`
-  - **TC-067 · 네이티브 필수 실행에 올바른 명시적 SHA를 요구한다**
-    - **사전조건:** 네이티브 필수 옵션을 지정하고 SHA를 생략하거나 `abc`를 지정합니다.
-    - **단계 1:** 러너를 호출합니다.
-      - **기대 결과:** 두 경우 모두 종료 코드 2로 종료합니다.
-    - **자동화 근거:** `test_explicit_sha_is_required_and_validated`
-  - **TC-068 · 네이티브 checkout 누락과 변경 및 SHA 불일치를 거절한다**
-    - **사전조건:** 필수 SHA `a` 40자와 함께 checkout 누락, 동일 SHA의 dirty 상태, 다른 SHA의 clean 상태를 준비합니다.
-    - **단계 1:** 각각 네이티브 필수 모드로 러너를 호출합니다.
-      - **기대 결과:** 세 경우 모두 종료 코드 2로 종료합니다.
-    - **자동화 근거:** `test_acceptance_rejects_missing_dirty_or_mismatched_checkout`
+  - **TC-067 · 네이티브 모드에서 Hermes 설치를 확인한다**
+    - Hermes를 찾지 못하면 종료 코드 2를 반환합니다.
+    - **자동화 근거:** `test_native_requires_installed_host`
   - **TC-069 · 탐색 실행의 이름 필터와 실행 결과를 보고서에 기록한다**
     - **사전조건:** 성공하는 예제 테스트 한 개와 필터 `example`, `other*`를 준비합니다.
     - **단계 1:** 러너를 호출하고 `test-results.json`을 읽습니다.
@@ -813,9 +798,9 @@ TMPDIR="$scratch" TMP="$scratch" TEMP="$scratch" PYTHONPATH="$HERMES_CHECKOUT" \
   - **TC-126 · 내보내기 완료 표시 복구 후 가득 찬 outbox를 재생한다**
     - **사전조건:** 거절 한도 1과 `max_outbox: 2`를 설정하고 exported 갱신을 실패시킨다.
     - **단계 1:** 서로 다른 호출 ID로 위반을 세 번 검사한다.
-      - **기대 결과:** 첫 호출은 규칙으로 차단되고 두 번째 호출은 한도 소진으로 통과한다. 새 세션의 세 번째 호출은 아웃박스가 가득 차 감지를 저장하지 못하므로 통과한다. 대기 ID 2개는 이미 기록된 ID와 같고 규칙 차단 시도 집계는 1이다.
-    - **단계 2:** 장애를 제거하고 런타임을 재시작한 뒤 세 번째 호출과 같은 세션에서 새 호출을 검사한다.
-      - **기대 결과:** 새 호출은 규칙 감지 메시지와 함께 차단되고 outbox는 빈다. 감사의 호출 순서는 `first`, `second`, `recovered`이며 앞의 두 ID는 유지되고 세 ID는 고유하다. 한도 소진 후 위반은 통과한다.
+      - **기대 결과:** 첫 호출은 차단되고 두 번째 호출은 한도 소진으로 통과한다. 새 세션의 세 번째 호출은 내보내기 대기 중에도 차단된다.
+    - **단계 2:** 장애를 제거하고 런타임을 재시작한 뒤 새 세션에서 위반을 검사한다.
+      - **기대 결과:** 새 호출도 차단된다. 작업자 처리 후 대기열은 비고 네 이벤트가 순서대로 한 번씩 기록된다.
     - **자동화 근거:** `test_detection_recovers_full_outbox_after_export_ack_is_restored`
   - **TC-127 · 관리 파일 쓰기와 DB 커밋 실패가 활성 정책을 유지한다**
     - **사전조건:** 새 규칙 초안과 기존 digest를 준비한다.

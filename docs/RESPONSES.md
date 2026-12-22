@@ -67,10 +67,10 @@ mkdir "$fixture/run"
 # python에는 committed Hermes dependency environment의 bin/python 경로를 지정한다.
 TMPDIR="$fixture/run" TMP="$fixture/run" TEMP="$fixture/run" \
 PYTHONPATH="$fixture/core" "$python" tests/run.py \
-  --require-native --native-sha "$sha" --report acceptance.json
+  --require-native --report acceptance.json
 ```
 
-Plugin root에서 실행합니다. `tests/run.py`는 clean full SHA를 확인하고 HOME/profile/credentials와 dependency 활성화를 격리합니다. 모델 Responses event는 결정적인 offline fixture입니다. Native discovery, hook dispatch, agent loop, 파일 handler, transcript SQLite, request replay는 실제 경로를 사용합니다. Live provider/network 동작은 이 검증 범위에서 제외합니다.
+Plugin root에서 실행합니다. `tests/run.py`는 실행 환경을 기록하고 HOME/profile/credentials와 dependency 활성화를 격리합니다. 모델 Responses event는 결정적인 offline fixture입니다. Native discovery, hook dispatch, agent loop, 파일 handler, transcript SQLite, request replay는 실제 경로를 사용합니다. Live provider/network 동작은 이 검증 범위에서 제외합니다.
 
 소스별 검증:
 

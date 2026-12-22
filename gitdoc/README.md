@@ -39,7 +39,7 @@ renders both locales from the Python defaults/schema and the rule JSON Schema.
 When changing the runtime, update its contract and tests first, then explain the
 changed behavior in both guides. Numeric settings shown in worked examples are
 example inputs, not a replacement for the generated reference.
-Update `docs/verified-output-environment.json` only after native output acceptance has passed for both the final-reply and plaintext-reasoning paths. This is a tested environment, not a minimum Python requirement or a substitute for runtime host fingerprints. Preserve historical exact-SHA evidence and update the current manifest only from new validation results.
+Update `docs/verified-output-environment.json` only after native output acceptance has passed for both the final-reply and plaintext-reasoning paths. This is a tested environment, not a minimum Python requirement or a substitute for runtime capability checks. Preserve historical exact-SHA evidence and update the current manifest only from new validation results.
 Keep historical validation records and architecture documents in root `docs/`.
 The root READMEs are discovery/quick-start entry points; link to the site for the full guide.
 

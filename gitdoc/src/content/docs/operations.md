@@ -25,7 +25,7 @@ If the rule is missing, compare the active profile home with the location of `gu
 - `WARNED` — Check the rule’s session count against `max_rejections`.
 - `BYPASSED` — Check the candidate size and inspection limits.
 
-Concurrent inspection uses the first confirmed violation. SQLite stores the detection and decision together. When JSONL export fails, the outbox retains the event. Run `/guiderails status` to retry in insertion order. Notice visibility depends on the Hermes client.
+Concurrent inspection uses the first confirmed violation. SQLite stores the detection and decision together. The outbox retains failed exports until the count or byte limit requires eviction. A background worker retries in insertion order. Check `/guiderails status` for pending events. Notice visibility depends on the Hermes client.
 
 ## Remove the test installation
 
