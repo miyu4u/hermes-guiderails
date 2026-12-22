@@ -125,22 +125,10 @@ class RunnerCliTests(unittest.TestCase):
                 patch("sys.stderr", new_callable=io.StringIO):
             return run.main(), loader
 
-    def test_explicit_sha_is_required_and_validated(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for args in (["--require-native"], ["--require-native", "--native-sha", "abc"]):
-                with self.subTest(args=args), self.assertRaises(SystemExit) as error:
-                    self.invoke(root, args)
-                self.assertEqual(error.exception.code, 2)
-
-    def test_acceptance_rejects_missing_dirty_or_mismatched_checkout(self):
-        sha = "a" * 40
-        core = SimpleNamespace(origin="/fixture/hermes/hermes_cli/__init__.py")
-        with tempfile.TemporaryDirectory() as directory:
-            for spec, state in ((None, (None, False)), (core, (sha, False)), (core, ("b" * 40, True))):
-                with self.subTest(state=state), self.assertRaises(SystemExit) as error:
-                    self.invoke(Path(directory), ["--require-native", "--native-sha", sha], core=spec, state=state)
-                self.assertEqual(error.exception.code, 2)
+    def test_native_requires_installed_host(self):
+        with tempfile.TemporaryDirectory() as directory, self.assertRaises(SystemExit) as error:
+            self.invoke(Path(directory), ["--require-native"])
+        self.assertEqual(error.exception.code, 2)
 
     def test_exploratory_selection_and_report(self):
         class Passing(unittest.TestCase):

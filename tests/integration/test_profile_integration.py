@@ -18,6 +18,7 @@ SOURCE = Path(__file__).resolve().parents[2] / "src"
 if str(SOURCE) not in sys.path:
     sys.path.insert(0, str(SOURCE))
 
+from audit_support import wait_export
 from guiderails.plugin import register
 from guiderails.tool_gate import ToolGate
 
@@ -162,6 +163,7 @@ class ProfileIntegrationTests(unittest.TestCase):
         self.assertEqual(duplicate[0], duplicate[1])
         decisions = dict(outcomes)
         self.assertEqual(sum(decision is not None for decision in decisions.values()), 1)
+        wait_export(first[0].manager)
         events = audit_events(self.home)
         self.assertCountEqual([event["decision"] for event in events], ["blocked", "warned_allowed", "warned_allowed"])
 
@@ -180,6 +182,33 @@ class ProfileIntegrationTests(unittest.TestCase):
             "write_file", {"path": False, "content": "original"}, session_id="shared", tool_call_id="invalid")
         self.assertIsNotNone(malformed)
         self.assertNotIn("guiderails.pattern_detected", malformed["message"])
+
+    def test_blocked_export_does_not_block_new_decisions(self):
+        entered, release = threading.Event(), threading.Event()
+        manager = self.runtime.manager
+        flush = manager.audit.flush
+
+        def blocked():
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError
+            return flush()
+
+        with patch.object(manager.audit, 'flush', side_effect=blocked):
+            try:
+                manager.store.record_event('reasoning_checked', {'decision': 'old'})
+                self.assertTrue(entered.wait(2))
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    try:
+                        future = pool.submit(inspect, self.ctx, 'original')
+                        self.assertEqual(future.result(timeout=2)['action'], 'block')
+                        self.assertEqual(manager.store.outbox_count(), 2)
+                    finally:
+                        release.set()
+            finally:
+                release.set()
+            wait_export(manager)
+        self.assertEqual(len(audit_events(self.home)), 2)
 
     def test_audit_failure_preserves_the_persisted_pattern_decision(self):
         (self.home / "guiderails" / "config.yaml").write_text(
@@ -264,6 +293,7 @@ class ProfileIntegrationTests(unittest.TestCase):
                 self.assertEqual([(hit.rule_id, hit.field_path) for hit in captured[1].hits],
                                  [("test.next", expected_b)])
                 self.assertEqual([result.ruleset_digest for result in captured], [before, after])
+                wait_export(runtime.manager)
                 for events in (audit_events(home), model(ctx, "report")["events"]):
                     detections = [(event["unit_id"], event["rule_ids"], event["ruleset_digest"])
                                   for event in events if event["event_type"] == "detected"]
@@ -293,14 +323,17 @@ class ProfileIntegrationTests(unittest.TestCase):
 
                     with patch.object(manager.audit, "flush", side_effect=export):
                         result = command(ctx, f"approve {draft['draft_id']} {draft['digest']}")
-                    self.assertEqual(result, {"ok": True, "ruleset_digest": manager.engine.digest,
-                                              "audit_pending": True, "audit_error_code":
-                                                  "corrupt_audit_json" if existing_corruption else "storage_error"})
+                        wait_export(manager, failure=True)
+                    self.assertTrue(result['ok'])
+                    self.assertEqual(result['ruleset_digest'], manager.engine.digest)
+                    self.assertEqual(manager.audit.last_error,
+                                     'corrupt_audit_json' if existing_corruption else 'storage_error')
                     self.assertNotEqual(manager.engine.digest, before)
                     self.assertEqual(manager.store.outbox_count(), 2)
                     if existing_corruption:
                         manager.audit.path.unlink()
                     self.assertEqual(inspect(ctx, "forbidden")["action"], "block")
+                    wait_export(manager)
                     self.assertEqual(manager.store.outbox_count(), 0)
                     self.assertEqual(sum(event["event_type"] == "pattern_changed" for event in audit_events(home)), 1)
                 finally:
@@ -361,6 +394,7 @@ class ProfileIntegrationTests(unittest.TestCase):
         events = model(self.ctx, "report", session_id="session-1")["events"]
         detected = [event for event in events if event["event_type"] == "detected"]
         self.assertEqual(len(detected), 2)
+        wait_export(self.runtime.manager)
         lines = audit_events(self.home)
         ids = [event["event_id"] for event in lines]
         self.assertEqual(len(ids), len(set(ids)))
@@ -381,6 +415,7 @@ class ProfileIntegrationTests(unittest.TestCase):
         detected = [event for event in model(ctx, "report")["events"]
                     if event["event_type"] == "detected"]
         self.assertEqual(len(detected), 2)
+        wait_export(runtime.manager)
         ids = [event["event_id"] for event in audit_events(self.home)]
         self.assertEqual(len(ids), len(set(ids)))
 
@@ -394,6 +429,7 @@ class ProfileIntegrationTests(unittest.TestCase):
             blocked = inspect(self.ctx, "original")
             self.assertEqual(blocked["action"], "block")
             self.assertNotIn("private fault", blocked["message"])
+            wait_export(manager, failure=True)
             pending = manager.store.pending_events()
             self.assertEqual(len(pending), 1)
             event_id = pending[0]["event_id"]
@@ -401,6 +437,7 @@ class ProfileIntegrationTests(unittest.TestCase):
         finally:
             manager.store.db.execute("DROP TRIGGER fail_export")
         self.assertTrue(model(self.ctx, "status")["ok"])
+        wait_export(manager)
         self.assertEqual(manager.store.outbox_count(), 0)
         self.assertEqual([event["event_id"] for event in audit_events(self.home)].count(event_id), 1)
 
@@ -411,6 +448,7 @@ class ProfileIntegrationTests(unittest.TestCase):
         path.write_bytes(corrupt)
         blocked = inspect(self.ctx, "original")
         self.assertEqual(blocked["action"], "block")
+        wait_export(manager, failure=True)
         self.assertEqual(path.read_bytes(), corrupt)
         pending = manager.store.pending_events()
         self.assertEqual(len(pending), 1)
@@ -418,6 +456,7 @@ class ProfileIntegrationTests(unittest.TestCase):
 
         path.write_bytes(b'{"incomplete":')
         self.assertTrue(model(self.ctx, "status")["ok"])
+        wait_export(manager)
         self.assertEqual(manager.store.outbox_count(), 0)
         events = audit_events(self.home)
         self.assertEqual([event["event_id"] for event in events], [event_id])
@@ -433,25 +472,31 @@ class ProfileIntegrationTests(unittest.TestCase):
         )
         self.assertIn("guiderails.pattern_detected", inspect(self.ctx, "original", call="first")["message"])
         self.assertIsNone(inspect(self.ctx, "original", call="second"))
-        self.assertIsNone(inspect(self.ctx, "original", session="fresh-session", call="while-full"))
+        wait_export(manager, failure=True)
+        first_ids = [row['event_id'] for row in manager.store.pending_events()]
+        self.assertEqual(inspect(self.ctx, "original", session="other", call="while-full")["action"], "block")
+        wait_export(manager, failure=True)
         pending_ids = [row["event_id"] for row in manager.store.pending_events()]
         written = [event["event_id"] for event in audit_events(self.home)]
         self.assertEqual(len(pending_ids), 2)
-        self.assertEqual(written, pending_ids)
-        self.assertEqual(manager.store.stats()["blocked_attempt_count"], 1)
+        self.assertEqual(written, first_ids)
+        self.assertEqual(manager.store.audit_usage()['evicted_pending'], 1)
+        self.assertEqual(manager.store.stats()["blocked_attempt_count"], 2)
         manager.store.db.execute("DROP TRIGGER fail_export")
         self.runtime.close()
 
         runtime, ctx = create_runtime(self.home)
         self.addCleanup(runtime.close)
         ctx.target = self.ctx.target
+        wait_export(runtime.manager)
         recovered = inspect(ctx, "original", session="fresh-session", call="recovered")
         self.assertIn("guiderails.pattern_detected", recovered["message"])
+        wait_export(runtime.manager)
         self.assertEqual(runtime.manager.store.outbox_count(), 0)
         events = audit_events(self.home)
-        self.assertEqual([event["unit_id"] for event in events], ["first", "second", "recovered"])
-        self.assertEqual([event["event_id"] for event in events[:2]], pending_ids)
-        self.assertEqual(len({event["event_id"] for event in events}), 3)
+        self.assertEqual([event["unit_id"] for event in events], ["first", "second", "while-full", "recovered"])
+        self.assertEqual([event["event_id"] for event in events[1:3]], pending_ids)
+        self.assertEqual(len({event["event_id"] for event in events}), 4)
         self.assertIsNone(inspect(ctx, "original", session="fresh-session", call="over-budget"))
 
     def test_file_and_commit_failures_preserve_active_policy(self):

@@ -14,7 +14,13 @@ response:
 reasoning:
   enabled: false
   mode: advisory
+limits:
+  # 규칙 파일 합계 및 개별 초안의 UTF-8 바이트 한도 (1 MiB)
+  max_document_bytes: 1048576
 logging:
+  # 프로필별 감사 JSON 본문 합계 (64 MiB), SQLite 본 DB 증가 한도 (512 MiB)
+  max_audit_bytes: 67108864
+  max_database_bytes: 536870912
   # 감사 기록에 본문 발췌를 보관하지 않는다.
   excerpts: false
 

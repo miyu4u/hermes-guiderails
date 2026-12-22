@@ -88,7 +88,7 @@ Submit the corrected call in the same turn or continue with independent read ope
 
 - Advisory(`observe`)는 원문을 스트리밍하고 최종 응답 끝에 규칙 ID 경고를 붙입니다. Strict(`strict`)는 스트림 보류를 요청하고 최종 위반 본문을 `This reply was withheld because it violated a Guiderails rule.`로 교체합니다. 응답 발췌를 감사에 남기거나 도구 거절 한도를 차감하지 않습니다. 검사 또는 판정 저장에 실패하면 원문을 유지합니다.
 - 검증된 native Codex Responses 경로에서는 strict intake가 최종 위반 후보의 평문 `codex_message_items`도 저장 전에 제거합니다. 도구 호출·결과 및 signed/opaque reasoning은 보존합니다. 미지원·실패 pruning은 최종 본문 교체와 따로 기록하며, 모든 provider 데이터의 원문 삭제를 보장하지 않습니다.
-- 감사에는 `assistant.text`, 규칙 ID, 본문 조치와 별도 pruning 결과를 남깁니다. Pruning 감사는 로컬 변경 결과를 기록하며, durable 결과는 반환·SQLite 재열람·후속 요청으로 확인합니다. native 훅이 timeout되면 저장 뒤 늦게 완료될 수 있습니다. 이미 송출한 delta는 회수하지 못합니다. 중단·길이 연장·우회 런타임·알 수 없거나 불변인 metadata·다른 provider는 재생 사본 제거 보장 범위가 아닙니다. [응답 계약과 정확한 SHA 검증](docs/RESPONSES.md)을 참고하세요.
+- 감사에는 `assistant.text`, 규칙 ID, 본문 조치와 별도 pruning 결과를 남깁니다. Pruning 감사는 로컬 변경 결과를 기록하며, durable 결과는 반환·SQLite 재열람·후속 요청으로 확인합니다. native 훅이 timeout되면 저장 뒤 늦게 완료될 수 있습니다.
 
 ### 차단과 교정 안내
 
@@ -100,7 +100,7 @@ Submit the corrected call in the same turn or continue with independent read ope
 
 `strict` 모드에서 차단한 호출은 `Guiderails · BLOCKED · <도구> · <이벤트 접두어>`로 표시합니다. 호출의 첫 경고는 `WARNED`로 표시합니다. 지원되는 Ink 세션에서는 실행 중 대화에 알림을 표시하고, 메시징 플랫폼에는 Hermes의 공개 `post_message`로 전달합니다.
 
-감지와 판정을 SQLite에 함께 저장합니다. JSONL 내보내기에 실패한 이벤트는 아웃박스에 남기고, 다음 감지나 `/guiderails status` 실행 시 저장 순서대로 다시 내보냅니다. 아웃박스가 가득 찬 상태에서 새 감지가 발생하면 기존 이벤트를 먼저 내보내려고 시도합니다.
+감지와 판정은 SQLite에 즉시 저장합니다. 별도 작업자가 저장 순서대로 JSONL 파일에 쓰고, 실패하면 자동으로 재시도합니다. `/guiderails status`에서 대기 건수를 확인할 수 있습니다. 프로필별 감사 이력은 `logging.max_outbox`(기본 10,000건)와 JSON 본문 `logging.max_audit_bytes`(기본 64 MiB) 중 먼저 도달한 한도에서 순환합니다. 내보낸 기록부터 오래된 순으로 삭제하고, 부족하면 미전송 기록도 삭제합니다. `audit_usage.evicted_pending`은 완료 표시 전에 삭제된 건수입니다.
 
 ## 설치
 
@@ -144,6 +144,19 @@ hermes --profile "$profile" plugins doctor guiderails --ci
 
 `guiderails` 상태가 `enabled`이고 `git pinned@…`의 커밋 접두어가 `$revision`과 일치하는지 확인합니다. `doctor` 출력에서 플러그인 로드와 등록 결과를 확인합니다. 이 검사에서 실제 Hermes 런타임이 선언된 의존성을 가져옵니다. 의존성이 빠져 있다면 `hermes --profile "$profile" pm status`를 확인하고 환경 문제를 해결합니다. 설치 후 해당 프로필의 실행 중인 Hermes 세션을 다시 시작합니다.
 
+### 업데이트 후 SQLite 파일 정리 (선택)
+
+새 DB는 `auto_vacuum=INCREMENTAL`로 생성됩니다. 업데이트는 기존 DB의 모드를 유지하며, 플러그인은 축소 명령을 실행하지 않습니다. 삭제로 생긴 빈 페이지는 다음 저장에 재사용됩니다.
+
+기존 `guiderails/state.sqlite3`가 비정상적으로 크고 디스크 공간을 회수해야 할 때만 아래 절차를 사용하세요. `/guiderails status`에서 `outbox_count`가 0인지 확인하고, 해당 프로필의 Hermes와 Gateway를 종료한 뒤 DB를 백업하세요. 원본 파일 크기의 최대 두 배에 해당하는 추가 여유 공간이 필요할 수 있습니다.
+
+```sh
+db='/path/to/profile/guiderails/state.sqlite3'
+test -f "$db" && sqlite3 -bail "$db" 'VACUUM; PRAGMA quick_check;'
+```
+
+실제 경로로 바꿔 실행하고 결과가 `ok`인지 확인하세요. 기존 모드도 `INCREMENTAL`로 전환하려면 위 명령의 SQL을 `PRAGMA auto_vacuum=INCREMENTAL; VACUUM; PRAGMA quick_check;`로 바꾸세요.
+
 ## 설정 및 검증
 
 ### 프로필에 설정과 규칙 적용
@@ -151,6 +164,8 @@ hermes --profile "$profile" plugins doctor guiderails --ci
 [예시 config.yaml](examples/config.yaml)을 `<profile-home>/guiderails/config.yaml`에 복사하고, 사용할 [예시 규칙 파일](examples/README.md)을 `<profile-home>/guiderails/patterns/`에 복사합니다. 필요한 디렉터리를 만들고, 기존 프로필에서는 설정 키와 규칙 ID를 기준으로 병합합니다. 설정 변경은 새 플러그인 런타임에서 반영됩니다. `/guiderails reload`는 규칙 파일을 갱신합니다.
 
 규칙 문서 형식은 [v1 JSON 스키마](src/guiderails/schemas/pattern-set.v1.schema.json)에 정의되어 있습니다. `logging.max_outbox`의 최솟값은 2입니다.
+
+`limits.max_document_bytes`는 규칙 파일의 합계와 개별 초안 크기를 제한합니다(기본 1 MiB). `logging.max_database_bytes`는 SQLite 본 DB의 증가 한도입니다(기본 512 MiB). 페이지 단위로 내림하며, 값을 낮춰도 기존 파일이 자동 축소되지는 않습니다. 인덱스와 다른 데이터가 들어갈 공간을 고려해 `logging.max_audit_bytes`보다 여유 있게 지정하세요.
 
 ### 차단과 교정 확인
 
@@ -189,4 +204,4 @@ hermes --profile "$profile" plugins list --user
 
 ## Reasoning
 
-[Reasoning 검사와 지원표](docs/REASONING.md)에서 기본 비활성 설정, 고정 Hermes 계약, 평문 후보 제거와 스트리밍 경계를 확인할 수 있습니다.
+[Reasoning 검사와 지원표](docs/REASONING.md)에서 기본 비활성 설정, live reasoning accessor probe, 평문 후보 제거와 스트리밍 경계를 확인할 수 있습니다.

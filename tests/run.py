@@ -6,7 +6,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -103,14 +102,9 @@ def main():
     parser.add_argument("--report", default="test-results.json")
     parser.add_argument("--require-native", action="store_true",
                         help="fail unless the native Hermes suite ran without skips")
-    parser.add_argument("--native-sha", help="full 40-character Hermes commit SHA required for acceptance")
     args = parser.parse_args()
     if args.require_native and args.category not in (None, "e2e"):
         parser.error("--require-native needs the e2e category")
-    if args.require_native and not args.native_sha:
-        parser.error("--require-native requires --native-sha")
-    if args.native_sha and not re.fullmatch(r"[0-9a-fA-F]{40}", args.native_sha):
-        parser.error("--native-sha must be a full 40-character commit SHA")
     root = Path(os.environ.get("TMPDIR", "")).resolve()
     if (not root.is_dir() or any(not os.environ.get(key) or Path(os.environ[key]).resolve() != root
                                  for key in ("TMPDIR", "TMP", "TEMP"))
@@ -145,8 +139,8 @@ def main():
     if core and core.origin:
         checkout = Path(core.origin).resolve().parent.parent
         core_revision, core_clean = native_checkout_state(checkout)
-    if args.require_native and (not core_clean or core_revision != args.native_sha.lower()):
-        parser.error("--require-native needs a clean Hermes checkout at the exact --native-sha")
+    if args.require_native and core is None:
+        parser.error("--require-native needs Hermes installed")
     with ExitStack() as boundary:
         if core is not None:
             import hermes_constants

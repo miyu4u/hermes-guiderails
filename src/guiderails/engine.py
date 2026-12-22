@@ -16,6 +16,7 @@ import unicodedata
 
 import regex
 
+from .config import DEFAULTS
 from .rules import PatternError, parse
 
 
@@ -34,14 +35,15 @@ _SLOTS = BoundedSemaphore(8)
 
 @dataclass(frozen=True)
 class Limits:
-    max_candidate_bytes: int = 1048576
-    max_rules: int = 1000
-    max_pattern_chars: int = 4096
-    max_hits: int = 10000
-    diff_timeout_ms: float = 1000
-    regex_timeout_ms: float = 20
-    max_inspection_ms: float = 1000
-    compile_timeout_seconds: float = 2
+    max_candidate_bytes: int = DEFAULTS['limits']['max_candidate_bytes']
+    max_rules: int = DEFAULTS['limits']['max_rules']
+    max_pattern_chars: int = DEFAULTS['limits']['max_pattern_chars']
+    max_hits: int = DEFAULTS['limits']['max_hits']
+    diff_timeout_ms: float = DEFAULTS['limits']['diff_timeout_ms']
+    regex_timeout_ms: float = DEFAULTS['limits']['regex_timeout_ms']
+    max_inspection_ms: float = DEFAULTS['limits']['max_inspection_ms']
+    compile_timeout_seconds: float = DEFAULTS['limits']['compile_timeout_seconds']
+    max_document_bytes: int = DEFAULTS['limits']['max_document_bytes']
 
     def __post_init__(self):
         for value in self.__dict__.values():
@@ -176,7 +178,7 @@ class RuleEngine:
     @classmethod
     def from_yaml(cls, text, *, limits=None, allow_empty=False):
         limits = limits or Limits()
-        data = parse(text, allow_empty=allow_empty)
+        data = parse(text, allow_empty=allow_empty, max_bytes=limits.max_document_bytes)
         if len(data['rules']) > limits.max_rules:
             raise PatternError('rules_limit')
         data['rules'].sort(key=lambda r: (-r['priority'], r['id']))

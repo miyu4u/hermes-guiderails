@@ -6,6 +6,8 @@ import jsonschema
 import yaml
 from yaml.tokens import AliasToken, AnchorToken, TagToken
 
+from .config import DEFAULTS
+
 
 class PatternError(ValueError):
     """An untrusted pattern set failed validation."""
@@ -22,7 +24,7 @@ class UniqueLoader(yaml.SafeLoader):
         return result
 
 
-def load_yaml(text, *, max_bytes=1048576):
+def load_yaml(text, *, max_bytes=DEFAULTS['limits']['max_document_bytes']):
     if not isinstance(text, str) or len(text.encode('utf-8')) > max_bytes:
         raise PatternError('pattern_source_too_large')
     try:
@@ -41,7 +43,7 @@ def load_yaml(text, *, max_bytes=1048576):
         raise PatternError('invalid_yaml') from exc
 
 
-def parse(text, *, allow_empty=False, max_bytes=1048576):
+def parse(text, *, allow_empty=False, max_bytes=DEFAULTS['limits']['max_document_bytes']):
     try:
         data = load_yaml(text, max_bytes=max_bytes)
         schema = json.loads((Path(__file__).parent / 'schemas/pattern-set.v1.schema.json').read_text())

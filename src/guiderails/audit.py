@@ -3,15 +3,17 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
 import json
+import logging
 import os
 from pathlib import Path
 import re
 import stat
+import threading
 
+from .config import DEFAULTS, MAX_RECORD_BYTES
 from .state import StorageError
 
 
-MAX_RECORD_BYTES = 256 * 1024 * 1024
 _READ_CHUNK_BYTES = 64 * 1024
 
 
@@ -71,8 +73,10 @@ def _archive_timestamp(path):
 
 
 class AuditWriter:
-    def __init__(self, store, directory, *, rotate_bytes=10485760, rotate_utc_daily=True,
-                 retention_days=30, max_archive_bytes=209715200, clock=None):
+    def __init__(self, store, directory, *, rotate_bytes=DEFAULTS['logging']['rotate_bytes'],
+                 rotate_utc_daily=DEFAULTS['logging']['rotate_utc_daily'],
+                 retention_days=DEFAULTS['logging']['retention_days'],
+                 max_archive_bytes=DEFAULTS['logging']['max_archive_bytes'], clock=None):
         for value in (rotate_bytes, retention_days, max_archive_bytes):
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError('invalid_audit_limit')
@@ -89,6 +93,53 @@ class AuditWriter:
         self.rotate_bytes, self.rotate_utc_daily = rotate_bytes, rotate_utc_daily
         self.retention_days, self.max_archive_bytes = retention_days, max_archive_bytes
         self.clock = clock or (lambda: datetime.now(timezone.utc))
+
+        self.last_error = None
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._worker = None
+
+    def start(self):
+        self.store.export_requested = self._wake
+        worker = threading.Thread(target=self._export, name='guiderails-audit', daemon=True)
+        worker.start()
+        self._worker = worker
+        self._wake.set()  # Recover committed rows left by an earlier process.
+
+    def close(self):
+        if self._worker is None:
+            self.store.close()
+            return
+        self._stop.set()
+        self._wake.set()
+        self._worker.join(timeout=1)
+
+    def _export(self):
+        delay = 1
+        try:
+            while True:
+                self._wake.wait()
+                self._stop.wait(0.05)  # Coalesce bursts without delaying producers.
+                self._wake.clear()
+                try:
+                    while self.store.has_pending_events():
+                        self.flush()
+                        if self._stop.is_set():
+                            return
+                    self.last_error = None
+                    delay = 1
+                except Exception as exc:
+                    code = str(exc) if isinstance(exc, StorageError) else 'storage_error'
+                    if self.last_error != code:
+                        logging.getLogger(__name__).warning('Guiderails audit export pending: %s', code)
+                    self.last_error = code
+                    self._stop.wait(delay)
+                    delay = min(delay * 2, 60)
+                    self._wake.set()
+                if self._stop.is_set():
+                    return
+        finally:
+            self.store.close()
 
     def _recover(self, expected):
         seen, active_day, partial = set(), None, None
@@ -187,6 +238,14 @@ class AuditWriter:
                 deleted.append(path.name)
         return deleted
 
+    def _append(self, records, *, created):
+        with _open_regular(self.path, os.O_CREAT | os.O_WRONLY | os.O_APPEND, 'ab') as stream:
+            stream.writelines(records)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if created:
+            _sync_directories(self.directory)
+
     def flush(self):
         lock_path = self.directory / '.writer.lock'
         if any(path.is_symlink() for path in (lock_path, self.path, self.archive, self.directory)):
@@ -231,37 +290,41 @@ class AuditWriter:
                         stream.truncate(partial)
                         stream.flush()
                         os.fsync(stream.fileno())
+                try:
+                    metadata = self.path.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    size = 0
+                else:
+                    _regular_file(metadata)
+                    size = metadata.st_size
+                created = size == 0
+                records = []
                 for row, event, output in pending:
-                    if output is not None:
-                        now, encoded = output
-                        try:
-                            metadata = self.path.stat(follow_symlinks=False)
-                        except FileNotFoundError:
-                            size = 0
-                        else:
-                            _regular_file(metadata)
-                            size = metadata.st_size
-                        rotated = False
-                        if size and (size + len(encoded) > self.rotate_bytes or
-                                     (self.rotate_utc_daily and active_day != now.date().isoformat())):
-                            name = self._rotate(now, row['seq'])
-                            rotated = True
-                            if event['event_type'] != 'audit_rotated':
-                                rotations.append(name)
-                        with _open_regular(self.path, os.O_CREAT | os.O_WRONLY | os.O_APPEND, 'ab') as stream:
-                            stream.write(encoded)
-                            stream.flush()
-                            os.fsync(stream.fileno())
-                        if size == 0 or rotated:
-                            _sync_directories(self.directory)
-                        seen.add(row['event_id'])
-                        active_day = now.date().isoformat()
+                    if output is None:
+                        continue
+                    now, encoded = output
+                    if size and (size + len(encoded) > self.rotate_bytes or
+                                 (self.rotate_utc_daily and active_day != now.date().isoformat())):
+                        if records:
+                            self._append(records, created=created)
+                            records.clear()
+                        name = self._rotate(now, row['seq'])
+                        if event['event_type'] != 'audit_rotated':
+                            rotations.append(name)
+                        created, size = True, 0
+                    records.append(encoded)
+                    size += len(encoded)
+                    active_day = now.date().isoformat()
+                if records:
+                    self._append(records, created=created)
                 protected_ids = {row['event_id'] for row, _, _ in pending}
                 deleted = self._retain(self.clock().astimezone(timezone.utc), protected_ids)
-                for row, _, _ in pending:
-                    self.store.ack_event(row['event_id'])
-                    processed += 1
-                if rotations or deleted:
+                for offset in range(0, len(pending), 128):
+                    batch = pending[offset:offset + 128]
+                    self.store.ack_events([row['event_id'] for row, _, _ in batch])
+                    processed += len(batch)
+                if rotations or (deleted and any(event and event['event_type'] != 'audit_rotated'
+                                                 for _, event, _ in pending)):
                     self.store.record_event('audit_rotated', {'decision': 'rotated', 'receipt_ref': json.dumps(
                         {'archives': rotations, 'deleted': deleted, 'retention_days': self.retention_days,
                          'max_archive_bytes': self.max_archive_bytes})})

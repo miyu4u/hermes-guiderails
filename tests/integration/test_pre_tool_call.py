@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from audit_support import wait_export
 from guiderails.engine import InspectionError
 from guiderails.announcement import announcer
 from guiderails.announcement.channels.post_message import PostMessageChannel
@@ -85,9 +86,11 @@ class PreToolCallTests(unittest.TestCase):
         events = model(self.ctx, 'report')['events']
         self.assertTrue(any(event['event_type'] == 'detected' for event in events))
         self.assertNotIn('original', json.dumps(events))
+        wait_export(self.runtime.manager)
         with self.assertLogs('guiderails', level='WARNING') as captured, \
                 patch.object(self.runtime.manager.audit, 'flush', side_effect=OSError('private runtime error body')):
             self.assertIsNone(inspect(self.ctx, 'original', call='export-failure'))
+            wait_export(self.runtime.manager, failure=True)
             report = model(self.ctx, 'report')
             self.assertTrue(report['ok'])
             self.assertTrue(report['audit_pending'])

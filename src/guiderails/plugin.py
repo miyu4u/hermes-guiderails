@@ -92,6 +92,7 @@ class PluginRuntime:
         self._continuation = ModelContinuation()
         self._reasoning_support = None
         self._reported_host_status = None
+        self._host_repeats = 0
         self._announcer = Announcer(
             [InkTranscriptChannel(ctx, home=self.home), PostMessageChannel(ctx)] if channels is None else channels,
             is_active=lambda: not self._closed and self._scope_matches(),
@@ -107,7 +108,7 @@ class PluginRuntime:
                     authorizer=lambda principal, action: principal is self._authority,
                     provider=self._propose_model,
                     redactor=_redact_excerpt,
-                    config=self._config,
+                    config=self._config, background_export=True,
                 )
                 self._config = self._manager.config
             return self._manager
@@ -155,28 +156,17 @@ class PluginRuntime:
         if self._config.response_enabled and self._config.response_mode == 'strict':
             self.post_api_request(**metadata)
 
-    def _record_reasoning(self, record, *args):
-        try:
-            record(*args)
-        except StorageError as exc:
-            if str(exc) != 'outbox_limit':
-                raise
-            self.manager.audit.flush()
-            record(*args)
-
     def observe_reasoning_delta(self, *, kind='', delta='', session_id='', turn_id='', **_metadata):
         if kind != 'reasoning' or not delta:
             return
         try:
             with self._lock:
                 manager = self.manager
-                self._record_reasoning(manager.store.record_event, 'reasoning_stream_observed', {
+                manager.store.record_event('reasoning_stream_observed', {
                     'session_id': session_id, 'turn_id': turn_id, 'surface': REASONING_SCOPE,
                     'decision': 'already_emitted', 'display_action_applied': 'not_retracted',
                     'displayed_chars': len(delta), 'timestamp_utc': utc_now(),
                 })
-                if manager.store.outbox_count() >= min(128, manager.store.max_outbox):
-                    manager.audit.flush()
         except Exception as exc:
             logger.warning('Guiderails reasoning stream audit failed: %s', _error_code(exc))
 
@@ -192,6 +182,13 @@ class PluginRuntime:
                     manager.engine, assistant_message, mode=config['mode'], support=self._reasoning_support,
                     provider=provider, api_mode=api_mode, model=model, base_url=base_url,
                 )
+                unavailable = result.status in ('unsupported_host', 'unsupported_isolation')
+                if unavailable and self._reported_host_status == result.status:
+                    self._host_repeats += 1
+                    return
+                if self._reported_host_status != self._reasoning_support:
+                    self._reported_host_status = None
+                    self._host_repeats = 0
                 context = dict(session_id=session_id, turn_id=turn_id,
                                unit_id=api_request_id or uuid4().hex, operation_id=api_request_id,
                                surface=REASONING_SCOPE, field_path=','.join(result.fields),
@@ -204,18 +201,13 @@ class PluginRuntime:
                                    ','.join(result.fields))
                 elif result.status in ('inspection_failed', 'action_failed'):
                     logger.warning('Guiderails reasoning processing: %s', result.status)
-                unavailable = result.status in ('unsupported_host', 'unsupported_isolation')
-                if unavailable and self._reported_host_status == result.status:
-                    if manager.store.outbox_count():
-                        manager.audit.flush()
-                    return
                 if result.hits:
                     context['decision_rule_id'] = result.hits[0].rule_id
-                    self._record_reasoning(manager.store.record_detection, context, result.hits)
+                    manager.store.record_detection(context, result.hits)
                 else:
-                    self._record_reasoning(manager.store.record_event, 'reasoning_checked', context)
-                self._reported_host_status = result.status if unavailable else None
-                manager.audit.flush()
+                    manager.store.record_event('reasoning_checked', context)
+                    if unavailable:
+                        self._reported_host_status = result.status
         except Exception as exc:
             logger.warning('Guiderails reasoning audit or processing failed: %s', _error_code(exc))
 
@@ -226,7 +218,6 @@ class PluginRuntime:
                 'session_id': session_id, 'turn_id': turn_id, 'surface': RESPONSE_SCOPE,
                 'response_stage': stage, 'decision': 'failed', 'error_code': 'response_processing_failed',
                 'mode': self.manager.config.response_mode, 'timestamp_utc': utc_now()})
-            self.manager.audit.flush()
         except Exception:
             logger.warning('Guiderails response failure audit unavailable')
 
@@ -256,7 +247,6 @@ class PluginRuntime:
                     'decision_rule_id': hits[0].rule_id, 'decision': action, 'pruning_action': action,
                     'pruned_message_count': removed, 'effect_state': 'local_mutation_only',
                     'mode': manager.config.response_mode, 'timestamp_utc': utc_now()})
-                manager.audit.flush()
         except Exception:
             self._response_failure(session_id=session_id, turn_id=turn_id, stage='pruning')
 
@@ -281,17 +271,7 @@ class PluginRuntime:
                            decision='replaced' if strict else 'warned_allowed', timestamp_utc=utc_now())
             with self._lock:
                 self._check_scope()
-                try:
-                    manager.store.record_detection(context, hits)
-                except StorageError as exc:
-                    if str(exc) != 'outbox_limit':
-                        raise
-                    manager.audit.flush()
-                    manager.store.record_detection(context, hits)
-                try:
-                    manager.audit.flush()
-                except Exception:
-                    logger.warning('Guiderails audit export pending')
+                manager.store.record_detection(context, hits)
         except Exception:
             self._response_failure(session_id=session_id, turn_id=turn_id, stage='transform')
             return None
@@ -401,21 +381,11 @@ class PluginRuntime:
                 self._validate_command(action, arguments)
                 if action != 'propose':
                     manager = self.manager
-                    audit_error = None
-                    if action in ('status', 'report', 'approve', 'reload'):
-                        try:
-                            manager.audit.flush()
-                        except Exception as exc:
-                            audit_error = _error_code(exc)
                     result = self._manage(manager, action, arguments, filters or {})
-                    if action in ('approve', 'reload'):
-                        try:
-                            manager.audit.flush()
-                            audit_error = None
-                        except Exception as exc:
-                            audit_error = _error_code(exc)
-                    if audit_error is not None:
-                        result.update(audit_pending=True, audit_error_code=audit_error)
+                    if manager.store.has_pending_events():
+                        result.update(audit_pending=True)
+                        if manager.audit.last_error:
+                            result.update(audit_error_code=manager.audit.last_error)
                     return _json(ok=True, **result)
             return _json(ok=True, **self._propose(' '.join(arguments)))
         except Exception as exc:
@@ -445,7 +415,11 @@ class PluginRuntime:
         if action == 'reload':
             return {'ruleset_digest': manager.reload(principal=principal)}
         if action == 'status':
-            return {'status': manager.status(principal=principal)}
+            status = manager.status(principal=principal)
+            if self._reported_host_status:
+                status.update(reasoning_host_status=self._reported_host_status,
+                              reasoning_host_repeats=self._host_repeats)
+            return {'status': status}
         if action == 'list':
             return {'rules': manager.list_patterns(principal=principal)}
         if action == 'test':

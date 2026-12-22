@@ -5,7 +5,7 @@ import time
 
 from .adapters import ToolInspector, check_argument_budget, validate_read_arguments
 from .engine import InspectionError, Limits, RESOURCE_LIMITS
-from .state import StorageError, utc_now
+from .state import utc_now
 
 READ_TOOLS = ('read_file', 'search_files')
 CALL_REJECTIONS = frozenset({
@@ -80,20 +80,8 @@ class ToolGate:
             context.update(tool_call_id=call_id, unit_id=call_id or result.digest,
                            tool_name=tool_name, ruleset_digest=result.ruleset_digest,
                            surface='tool.arguments', timestamp_utc=utc_now())
-            try:
-                event_id, decision, new_decision = self.manager.store.record_detection(
-                    context, result.hits, text=excerpt, max_rejections=self.max_rejections)
-            except StorageError as exc:
-                if str(exc) != 'outbox_limit':
-                    raise
-                # The failed transaction rolled back. Export the backlog before reserving a new event.
-                self.manager.audit.flush()
-                event_id, decision, new_decision = self.manager.store.record_detection(
-                    context, result.hits, text=excerpt, max_rejections=self.max_rejections)
-            try:
-                self.manager.audit.flush()
-            except Exception:
-                logger.warning('Guiderails audit export pending')
+            event_id, decision, new_decision = self.manager.store.record_detection(
+                context, result.hits, text=excerpt, max_rejections=self.max_rejections)
             if decision not in ('blocked', 'warned_allowed'):
                 return None
             hit = next(hit for hit in result.hits if not hit.preexisting)

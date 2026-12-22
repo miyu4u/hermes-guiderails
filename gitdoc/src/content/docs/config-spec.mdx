@@ -19,9 +19,12 @@ response:
   mode: observe
 limits:
   regex_timeout_ms: 20
+  max_document_bytes: 1048576
 logging:
   excerpts: false
   max_outbox: 10000
+  max_audit_bytes: 67108864
+  max_database_bytes: 536870912
 ```
 
 ## Runtime settings

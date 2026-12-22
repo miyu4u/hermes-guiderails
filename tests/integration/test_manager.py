@@ -44,6 +44,28 @@ class ManagerTests(unittest.TestCase):
     def open_manager(self, **options):
         return PatternManager(self.home, authorizer=authorize, **options)
 
+    def test_profile_byte_limits_reach_parser_audit_and_sqlite(self):
+        config = self.patterns.parent / 'config.yaml'
+        source = document() + '\n#' + 'x' * 1048576
+        size = len(source.encode('utf-8'))
+        (self.patterns / 'writing.yaml').write_text(source, encoding='utf-8')
+        config.write_text(f'schema_version: 1\nlimits: {{max_document_bytes: {size}}}\n'
+                          'logging: {max_audit_bytes: 4096, max_database_bytes: 8388609}\n', encoding='utf-8')
+        with self.open_manager() as manager:
+            self.assertTrue(manager.engine.inspect('금지', scope='artifact.text'))
+            store = manager.store
+            page_size = store.db.execute('PRAGMA page_size').fetchone()[0]
+            self.assertEqual(store.db.execute('PRAGMA max_page_count').fetchone()[0], 8388609 // page_size)
+            for i in range(3):
+                store.record_event('large', {'unit_id': str(i), 'receipt_ref': 'x' * 2000})
+            self.assertEqual([event['unit_id'] for event in store.report()], ['2'])
+            self.assertEqual(store.audit_usage()['evicted_pending'], 2)
+        config.write_text(f'schema_version: 1\nlimits: {{max_document_bytes: {size - 1}}}\n', encoding='utf-8')
+        with self.open_manager() as manager:
+            self.assertEqual(manager.last_error, 'pattern_sources_too_large')
+            with self.assertRaisesRegex(PatternError, 'pattern_source_too_large'):
+                manager.save_proposal(source, principal='model')
+
     def test_queries_filter_real_detections_without_changing_snapshot(self):
         (self.patterns / 'writing.yaml').write_text(document(), encoding='utf-8')
         with self.open_manager() as manager:

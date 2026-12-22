@@ -42,8 +42,8 @@
 | `max_rejections` | `3`. 0 이상의 정수이며 `0`이면 첫 감지부터 경고 후 통과 |
 | `response.enabled`, `response.mode` | `false`, 프로필 모드 상속. `observe`는 최종 응답 경고, `strict`는 고정 안내 교체와 지원 native Codex 평문 replay pruning을 요청합니다. |
 | `reasoning.enabled`, `reasoning.mode` | `false`, `advisory`. 지원되는 평문 reasoning을 검사합니다. `strict`는 검증된 경로에서 위반 후보를 제거합니다. 지원 조건과 예외는 [reasoning 계약](REASONING.md)을 따릅니다. |
-| `limits` | 후보 1 MiB, 규칙 1,000개, 패턴 4,096자, 매치 10,000개, 정규식 20 ms, 검사 1,000 ms, 컴파일 2초, 변경 비교 1,000 ms |
-| `logging` | 내보낸 기록 포함 프로필별 감사 이력 10,000개(최솟값 2) 또는 JSON 본문 64 MiB 중 먼저 도달한 한도에서 순환. 완료 기록 우선 삭제 후 미완료 기록 삭제. SQLite 본 DB의 증가 한도 512 MiB, JSONL 10 MiB 또는 UTC 날짜 기준 회전, 보관 30일·회전본 최대 200 MiB. 발췌 기본 꺼짐; 사용 시 기본 160자·1일 |
+| `limits` | 후보 1 MiB, 규칙 파일 합계 및 개별 초안 `max_document_bytes` 기본 1 MiB, 규칙 1,000개, 패턴 4,096자, 매치 10,000개, 정규식 20 ms, 검사 1,000 ms, 컴파일 2초, 변경 비교 1,000 ms |
+| `logging` | 내보낸 기록 포함 프로필별 감사 이력 10,000개(최솟값 2) 또는 JSON 본문 `max_audit_bytes` 기본 64 MiB 중 먼저 도달한 한도에서 순환. 완료 기록 우선 삭제 후 미완료 기록 삭제. SQLite 본 DB의 증가 한도 `max_database_bytes` 기본 512 MiB, JSONL 10 MiB 또는 UTC 날짜 기준 회전, 보관 30일·회전본 최대 200 MiB. 발췌 기본 꺼짐; 사용 시 기본 160자·1일 |
 | `guidance_templates` | 항목별 선택 설정. 기본값은 [내장 영어 문구](../src/guiderails/guidance.py)입니다. |
 | `context_mode`, `display`, `retry`, `semantic` | 앞의 세 항목은 v1 스키마에서 검증하지만 이 런타임에서 교정 보존, 화면 처리, 재시도 제한을 제어하지 않습니다. `semantic.enabled`는 `false`만 받습니다. |
 

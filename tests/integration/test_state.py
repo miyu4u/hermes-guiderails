@@ -27,6 +27,103 @@ class Hit:
 
 
 class StateTests(unittest.TestCase):
+    def test_new_database_supports_manual_reclamation_without_automatic_shrink(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'state.sqlite3'
+            with StateStore(path) as store:
+                self.assertEqual(store.db.execute('PRAGMA auto_vacuum').fetchone()[0], 2)
+                with store.transaction():
+                    for index in range(100):
+                        store._event('checked', {'unit_id': str(index), 'receipt_ref': 'x' * 8192})
+                before = path.stat().st_size
+            with StateStore(path, max_outbox=2) as store:
+                self.assertEqual(store.db.execute('PRAGMA auto_vacuum').fetchone()[0], 2)
+                self.assertEqual(path.stat().st_size, before)
+                self.assertGreater(store.db.execute('PRAGMA freelist_count').fetchone()[0], 0)
+                store.db.execute('PRAGMA incremental_vacuum(1)').fetchall()
+                self.assertLess(path.stat().st_size, before)
+                self.assertEqual([row['unit_id'] for row in store.report()], ['98', '99'])
+
+    def test_existing_database_keeps_vacuum_mode_and_data(self):
+        for mode in (0, 1, 2):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / 'state.sqlite3'
+                db = sqlite3.connect(path, isolation_level=None)
+                try:
+                    db.execute(f'PRAGMA auto_vacuum={mode}')
+                    db.execute('CREATE TABLE legacy AS SELECT 42 AS value')
+                finally:
+                    db.close()
+                for _ in range(2):
+                    with StateStore(path) as store:
+                        self.assertEqual(store.db.execute('PRAGMA auto_vacuum').fetchone()[0], mode)
+                        self.assertEqual(store.db.execute('SELECT value FROM legacy').fetchone()[0], 42)
+
+    def test_existing_history_rolls_without_resetting_session_budget(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'state.sqlite3'
+            with StateStore(path) as store:
+                context = {'session_id': 'session', 'tool_call_id': 'first'}
+                _, decision, _ = store.record_detection(context, [Hit()], max_rejections=1)
+                self.assertEqual(decision, 'blocked')
+                for index in range(8):
+                    store.record_event('reasoning_checked', {'unit_id': str(index)})
+                store.db.execute('DROP TRIGGER audit_insert')
+                store.db.execute('DROP TRIGGER audit_delete')
+                store.db.execute('DROP TABLE audit_usage')
+            with StateStore(path, max_outbox=2) as store:
+                pages = store.db.execute('PRAGMA max_page_count').fetchone()[0]
+                page_size = store.db.execute('PRAGMA page_size').fetchone()[0]
+                self.assertEqual(pages * page_size, 512 * 1024 * 1024)
+                self.assertEqual([event['unit_id'] for event in store.report()], ['6', '7'])
+                self.assertEqual(store.audit_usage()['evicted_pending'], 7)
+                self.assertEqual(store.db.execute('SELECT count(*) FROM detections').fetchone()[0], 0)
+                context['tool_call_id'] = 'next'
+                _, decision, _ = store.record_detection(context, [Hit()], max_rejections=1)
+                self.assertEqual(decision, 'warned_allowed')
+                self.assertEqual(store.outbox_count(), 2)
+
+    def test_stalled_export_rolls_and_bounds_history(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with StateStore(root / 'state.sqlite3', max_outbox=8) as store:
+                with store.transaction():
+                    for i in range(10000):
+                        store._event('reasoning_checked', {'unit_id': str(i)})
+                self.assertEqual(store.outbox_count(), 8)
+                self.assertEqual(store.audit_usage()['evicted_pending'], 9992)
+                self.assertEqual([e['unit_id'] for e in store.report()], [str(i) for i in range(9992, 10000)])
+                writer = AuditWriter(store, root / 'audit')
+                self.assertEqual(writer.flush(), 8)
+                store.record_event('new', {})
+                self.assertEqual(store.audit_usage()['records'], 8)
+                self.assertEqual(store.audit_usage()['evicted_pending'], 9992)
+            with StateStore(root / 'state.sqlite3', max_outbox=8, max_audit_bytes=4096) as store:
+                self.assertLessEqual(store.audit_usage()['bytes'], 4096)
+                for _ in range(10):
+                    store.record_event('large', {'unit_id': 'x' * 2000})
+                self.assertLessEqual(store.audit_usage()['bytes'], 4096)
+                self.assertEqual(store.outbox_count(), 1)
+
+    def test_worker_drains_ten_thousand_committed_events_on_start(self):
+        from audit_support import wait_export
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / 'state.sqlite3'
+            with StateStore(path) as store, store.transaction():
+                ids = [store._event('reasoning_checked', {'decision': 'unsupported_host'})[0]
+                       for _ in range(10000)]
+            store = StateStore(path)
+            writer = AuditWriter(store, root / 'audit', rotate_bytes=32 * 1024 * 1024)
+            writer.start()
+            try:
+                wait_export(SimpleNamespace(store=store, audit=writer))
+                self.assertEqual([json.loads(line)['event_id'] for line in writer.path.read_bytes().splitlines()], ids)
+                self.assertEqual(store.audit_usage()['evicted_pending'], 0)
+            finally:
+                writer.close()
+
     def test_deduplication_filters_pages_and_profile_isolation(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'state.sqlite3'

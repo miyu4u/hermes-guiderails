@@ -1,46 +1,30 @@
-"""Version-bound, live response handling for opt-in reasoning inspection."""
-import hashlib
+"""Capability checks and live response handling for opt-in reasoning inspection."""
 from dataclasses import dataclass
 from importlib import import_module
-from pathlib import Path
 
 SCOPE = 'assistant.reasoning'
-HERMES_SHA = 'a428f5344f777ccafe389c79d5b09384abef1437'
-# These files define object identity, callback order and readable carriers.
-HOST_FILES = {
-    'turn_response_intake.py': 'e93279894afcfbd21a5055c9eb0cf5ab601a34dee1b12e5bf2fc70505f65c61f',
-    'turn_truncation.py': 'afeacb0dcf02372882c9e9fda787524b406f241b409e292a0e9fca9b831e5ca0',
-    'api_request_hooks.py': '6d320559f3df689cb24a93c9b110124abc7c32f4dcce88ea5aead5f59bdee2a7',
-    'transports/types.py': '7d1ecae6c33aaf13b09e3c6c4bb4eba48f385d4c3a45d4da833594056bbd9e58',
-    'transports/chat_completions.py': 'd4c5749279b44a33c035b0db1318c8c3c9a5a90a58155285b07b1b39e9133a6d',
-}
-
-
-# Hermes a6a705983d77be85fa50121eb5f7768f4f6c321d
-CURRENT_HOST_FILES = {
-    **HOST_FILES,
-    'turn_response_intake.py': 'b04684a8e5e4840aa5b1182e900069752462712ef21945dc74e41af215110436',
-    'turn_truncation.py': '3dc20404409d2c9d3bac449bcdaed56382b3f8a0694222a6fa638c0c4cd6b07a',
-    'transports/chat_completions.py': '52d92390a464697be436b65259b250bb34b6944038ea9a0e05ac921432fc92c3',
-}
 
 
 def host_status():
-    """Check the installed contract on each load, including profile isolation."""
+    """Check live response carriers and profile isolation on each load."""
     try:
         types = import_module('agent.transports.types')
         isolation_mode = import_module('hermes_cli.plugin_isolation').isolation_mode
         if isolation_mode() != 'in_process':
             return 'unsupported_isolation'
-        module_file = types.__file__
-        if module_file is None:
+        response = types.NormalizedResponse('probe content', [], 'stop',
+                                            reasoning='probe reasoning',
+                                            provider_data={'reasoning_content': 'probe reasoning content'})
+        if response.reasoning != 'probe reasoning' or response.reasoning_content != 'probe reasoning content':
             return 'unsupported_host'
-        root = Path(module_file).resolve().parents[1]
-        actual = {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in HOST_FILES}
-        if actual not in (HOST_FILES, CURRENT_HOST_FILES):
+        response.reasoning = None
+        response.provider_data = None
+        if response.reasoning is not None or response.reasoning_content is not None:
+            return 'unsupported_host'
+        if response.content != 'probe content':
             return 'unsupported_host'
         return 'supported'
-    except (ImportError, OSError, ValueError):
+    except Exception:
         return 'unsupported_host'
 
 

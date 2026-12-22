@@ -1,5 +1,6 @@
 """Native discovery and real Hermes tool execution with deterministic offline responses."""
 import asyncio
+from audit_support import wait_export
 from contextlib import contextmanager
 from copy import deepcopy
 import importlib.util
@@ -223,6 +224,7 @@ class CoreIntegrationTests(unittest.TestCase):
             self.assertEqual((event["surface"], event["rule_ids"]), ("assistant.text", ["fixture.forbidden"]))
             self.assertEqual(event["decision"], "warned_allowed")
             self.assertEqual(runtime.manager.store.stats(session_id=session)["blocked_attempt_count"], 0)
+            wait_export(runtime.manager)
             self.assertNotIn(original, runtime.manager.audit.path.read_text(encoding="utf-8"))
 
     def test_response_filter_reloads_rules_without_registering_a_second_hook(self):
@@ -322,6 +324,7 @@ class CoreIntegrationTests(unittest.TestCase):
             self.assertEqual((detection['rule_ids'], detection['decision'], detection['display_action_applied']),
                              (['fixture.forbidden'], 'replaced', 'replace'))
             self.assertEqual(runtime.manager.store.stats(session_id=session)['blocked_attempt_count'], 0)
+            wait_export(runtime.manager)
             self.assertNotIn('금지', runtime.manager.audit.path.read_text(encoding='utf-8'))
 
     def test_strict_response_normal_split_delta_is_unchanged(self):
@@ -979,6 +982,7 @@ class CoreIntegrationTests(unittest.TestCase):
                 event, = action("report")["events"]
             self.assertIn("금지", event["excerpt"])
             self.assertNotIn(secret, event["excerpt"])
+            wait_export(runtime.manager)
             audit, = [json.loads(line) for line in runtime.manager.audit.path.read_text().splitlines()]
             self.assertNotIn("excerpt", audit)
             self.assertNotIn(secret, json.dumps(audit))

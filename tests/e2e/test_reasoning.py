@@ -1,4 +1,4 @@
-"""Offline reasoning acceptance against the pinned native Hermes intake and SQLite."""
+"""Offline reasoning acceptance against native Hermes intake and SQLite."""
 from contextlib import contextmanager
 from copy import deepcopy
 import importlib
@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from guiderails.session import LegacySessionAdapter, SessionAdapter, SessionStorage
 
+from audit_support import wait_export
 from e2e import test_core_integration as core
 
 
@@ -20,18 +21,27 @@ class ReasoningTests(unittest.TestCase):
             for _ in range(2):
                 store.record_event('reasoning_checked', {'decision': 'old'})
             runtime._reasoning_support = 'unsupported_host'
-            for _ in range(5):
-                runtime.inspect_response_reasoning(assistant_message=object())
-            self.assertEqual(store.outbox_count(), 0)
+            with patch.object(store, 'record_event', wraps=store.record_event) as record:
+                for index in range(10000):
+                    runtime.inspect_response_reasoning(assistant_message=object(), session_id=str(index))
+                self.assertEqual(record.call_count, 1)
+            status = json.loads(runtime.manage('status'))['status']
+            self.assertEqual(status['reasoning_host_repeats'], 9999)
             self.assertEqual([e['decision'] for e in store.report()].count('unsupported_host'), 1)
+            runtime._reasoning_support = 'unsupported_isolation'
+            runtime.inspect_response_reasoning(assistant_message=object())
+            self.assertEqual(store.report()[-1]['decision'], 'unsupported_isolation')
+            self.assertEqual(json.loads(runtime.manage('status'))['status']['reasoning_host_repeats'], 0)
 
     def test_reasoning_outbox_batches_stream(self):
         with self.fixture('reasoning: {enabled: true}\nlogging: {max_outbox: 2}\n') as (_, _, runtime):
             for _ in range(5):
                 runtime.observe_reasoning_delta(kind='reasoning', delta='x')
             runtime.inspect_response_reasoning()
+            wait_export(runtime.manager)
             self.assertEqual(runtime.manager.store.outbox_count(), 0)
-            self.assertEqual(len(runtime.manager.store.report()), 6)
+            self.assertEqual(len(runtime.manager.store.report()), 2)
+            self.assertEqual(runtime.manager.store.report()[-1]['decision'], 'payload_unavailable')
 
     def fixture(self, *args, **kwargs):
         return core.CoreIntegrationTests().fixture(*args, **kwargs)
@@ -241,7 +251,7 @@ class ReasoningTests(unittest.TestCase):
         with self.fixture('reasoning: {enabled: true, mode: strict}\n', patterns=self.patterns()) as (_, manager, runtime):
             self.assertEqual(runtime._reasoning_support, 'supported')
             manager.unload()
-            with patch.object(types, '__file__', '/absent/native/transports/types.py'):
+            with patch.object(types, 'NormalizedResponse', None):
                 manager.discover_and_load()
             callback, = manager.iter_hook_callbacks('post_api_request')
             restored = callback.__self__
@@ -299,7 +309,7 @@ class ReasoningTests(unittest.TestCase):
             event, = runtime.manager.store.report(session_id='session')
             self.assertEqual(event['decision'], 'warned_allowed')
 
-    def test_host_isolation_and_fingerprint_checks(self):
+    def test_host_isolation_and_live_response_checks(self):
         host_status = importlib.import_module('guiderails.reasoning').host_status
         isolation = importlib.import_module('hermes_cli.plugin_isolation')
         types = importlib.import_module('agent.transports.types')
@@ -307,7 +317,9 @@ class ReasoningTests(unittest.TestCase):
             self.assertEqual(host_status(), 'supported')
             with patch.object(isolation, 'isolation_mode', return_value='host'):
                 self.assertEqual(host_status(), 'unsupported_isolation')
-            with patch.object(types, '__file__', '/absent/native/transports/types.py'):
+            with patch.object(types, 'NormalizedResponse', None):
+                self.assertEqual(host_status(), 'unsupported_host')
+            with patch.object(types.NormalizedResponse, 'reasoning_content', property(lambda self: 'stale')):
                 self.assertEqual(host_status(), 'unsupported_host')
 
     def test_unverified_endpoint_and_layout_are_preserved(self):

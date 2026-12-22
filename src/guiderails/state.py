@@ -11,7 +11,8 @@ import threading
 import time
 import uuid
 
-from .fileio import FileIOError, read_key
+from .config import DEFAULTS, MIN_DATABASE_BYTES
+from .fileio import FileIOError, read_key, read_text
 
 
 class StorageError(RuntimeError):
@@ -37,8 +38,16 @@ def stable_id(*parts):
 
 
 class StateStore:
-    def __init__(self, path, *, profile='default', max_outbox=10000,
-                 excerpts=False, redactor=None, excerpt_chars=160, excerpt_retention_days=1, mode='strict'):
+    def __init__(self, path, *, profile='default', max_outbox=DEFAULTS['logging']['max_outbox'],
+                 max_audit_bytes=DEFAULTS['logging']['max_audit_bytes'],
+                 max_database_bytes=DEFAULTS['logging']['max_database_bytes'],
+                 excerpts=DEFAULTS['logging']['excerpts'], redactor=None,
+                 excerpt_chars=DEFAULTS['logging']['excerpt_chars'],
+                 excerpt_retention_days=DEFAULTS['logging']['excerpt_retention_days'], mode=DEFAULTS['mode']):
+        if (type(max_audit_bytes) is not int or max_audit_bytes < 1 or
+                type(max_database_bytes) is not int or max_database_bytes < MIN_DATABASE_BYTES):
+            raise ValueError('invalid_storage_limit')
+        self.max_audit_bytes = max_audit_bytes
         if isinstance(max_outbox, bool) or not isinstance(max_outbox, int) or max_outbox < 1:
             raise ValueError('invalid_outbox_limit')
         if not 1 <= excerpt_chars <= 1024:
@@ -54,6 +63,7 @@ class StateStore:
         self.excerpts, self.redactor, self.excerpt_chars = excerpts, redactor, excerpt_chars
         self.mode, self.excerpt_retention_days = mode, excerpt_retention_days
         self._lock = threading.RLock()
+        self.export_requested = None
         self.db = None
         try:
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -65,11 +75,17 @@ class StateStore:
             self.db.execute('PRAGMA busy_timeout=10000')
             self.db.execute('PRAGMA synchronous=FULL')
             self.db.execute('PRAGMA secure_delete=ON')
+            # The file is pre-created above. Only an uninitialized DB has no pages.
+            if self.db.execute('PRAGMA page_count').fetchone()[0] == 0:
+                self.db.execute('PRAGMA auto_vacuum=INCREMENTAL')
+            page_size = self.db.execute('PRAGMA page_size').fetchone()[0]
+            self.db.execute(f'PRAGMA max_page_count={max_database_bytes // page_size}')
             self.db.executescript('''
               CREATE TABLE IF NOT EXISTS events (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT UNIQUE NOT NULL,
                 profile TEXT NOT NULL, unique_key TEXT, payload TEXT NOT NULL, exported INTEGER NOT NULL DEFAULT 0,
                 UNIQUE(profile, unique_key));
+              CREATE INDEX IF NOT EXISTS pending_audit ON events(profile, seq) WHERE exported=0;
               CREATE TABLE IF NOT EXISTS counters (
                 profile TEXT, session TEXT, rule TEXT, surface TEXT, day TEXT, name TEXT, value INTEGER NOT NULL,
                 PRIMARY KEY(profile,session,rule,surface,day,name));
@@ -85,7 +101,32 @@ class StateStore:
                 ON rejection_decisions(profile,session,rule) WHERE decision IN ('reserved','blocked');
               CREATE TABLE IF NOT EXISTS excerpts (
                 event_id TEXT PRIMARY KEY, profile TEXT, text TEXT NOT NULL, expires REAL NOT NULL);
+              CREATE INDEX IF NOT EXISTS audit_eviction ON events(profile, exported DESC, seq);
+              CREATE INDEX IF NOT EXISTS detection_event ON detections(event_id);
+              CREATE INDEX IF NOT EXISTS counter_retention ON counters(profile);
+              CREATE INDEX IF NOT EXISTS marker_retention ON markers(profile);
+              CREATE TABLE IF NOT EXISTS audit_usage (
+                profile TEXT PRIMARY KEY, records INTEGER NOT NULL, bytes INTEGER NOT NULL,
+                evicted_pending INTEGER NOT NULL DEFAULT 0);
+              CREATE TRIGGER IF NOT EXISTS audit_insert AFTER INSERT ON events BEGIN
+                INSERT INTO audit_usage(profile,records,bytes) VALUES(NEW.profile,1,length(CAST(NEW.payload AS BLOB)))
+                ON CONFLICT(profile) DO UPDATE SET records=records+1, bytes=bytes+excluded.bytes;
+              END;
+              CREATE TRIGGER IF NOT EXISTS audit_delete AFTER DELETE ON events BEGIN
+                UPDATE audit_usage SET records=records-1, bytes=bytes-length(CAST(OLD.payload AS BLOB)),
+                    evicted_pending=evicted_pending+(OLD.exported=0) WHERE profile=OLD.profile;
+                DELETE FROM excerpts WHERE event_id=OLD.event_id;
+                DELETE FROM detections WHERE event_id=OLD.event_id;
+                DELETE FROM rejection_decisions WHERE event_id=OLD.event_id AND decision='warned_allowed';
+              END;
             ''')
+            with self.transaction():
+                if not self.db.execute('SELECT 1 FROM audit_usage WHERE profile=?', (self.profile,)).fetchone():
+                    self.db.execute('''INSERT INTO audit_usage(profile,records,bytes)
+                        SELECT ?, count(*), coalesce(sum(length(CAST(payload AS BLOB))),0)
+                        FROM events WHERE profile=?''', (self.profile, self.profile))
+                self._trim_statistics()
+                self._make_room(0, 0)
         except BaseException as exc:
             if self.db is not None:
                 self.db.close()
@@ -127,15 +168,53 @@ class StateStore:
     def _marker(self, key):
         return bool(self.db.execute('INSERT OR IGNORE INTO markers VALUES(?,?)', (self.profile, key)).rowcount)
 
+    def _trim_statistics(self):
+        # Keep the actual session rejection budget independent of audit retention.
+        for table in ('counters', 'markers'):
+            self.db.execute(f'''DELETE FROM {table} WHERE profile=? AND rowid <= (
+                SELECT rowid FROM {table} WHERE profile=? ORDER BY rowid DESC LIMIT 1 OFFSET 100000
+            )''', (self.profile, self.profile))
+
+    def audit_usage(self):
+        with self._lock:
+            return dict(self.db.execute('SELECT records,bytes,evicted_pending FROM audit_usage WHERE profile=?',
+                                        (self.profile,)).fetchone())
+
+    def _make_room(self, incoming, size):
+        usage = self.audit_usage()
+        rows = usage['records'] + incoming - self.max_outbox
+        excess = usage['bytes'] + size - self.max_audit_bytes
+        if rows <= 0 and excess <= 0:
+            return
+        # A prepared policy change is recovery state until its journal is cleared.
+        protected = set()
+        candidates = self.db.execute('''SELECT seq, unique_key, length(CAST(payload AS BLOB)) AS size
+            FROM events WHERE profile=? ORDER BY exported DESC, seq''', (self.profile,))
+        victims = []
+        for row in candidates:
+            if row['unique_key'] and row['unique_key'].startswith(('prepare:', 'apply:')) and not protected:
+                try:
+                    operation = read_text(self.path.with_name('.pattern-change'), 32)
+                except FileNotFoundError:
+                    operation = ''
+                protected = {'prepare:' + operation, 'apply:' + operation}
+            if row['unique_key'] in protected:
+                continue
+            victims.append((row['seq'],))
+            excess -= row['size']
+            if len(victims) >= rows and excess <= 0:
+                break
+        candidates.close()
+        if len(victims) < rows or excess > 0:
+            raise StorageError('audit_capacity')
+        self.db.executemany('DELETE FROM events WHERE seq=?', victims)
+
     def _event(self, event_type, context, *, rule_ids=(), locations=(), unique_key=None, extras=None):
         if unique_key:
             existing = self.db.execute('SELECT event_id FROM events WHERE profile=? AND unique_key=?',
                                        (self.profile, unique_key)).fetchone()
             if existing:
                 return existing[0], False
-        if self.db.execute('SELECT count(*) FROM events WHERE profile=? AND exported=0',
-                           (self.profile,)).fetchone()[0] >= self.max_outbox:
-            raise StorageError('outbox_limit')
         event_id = uuid.uuid4().hex
         payload = {key: context.get(key) for key in FIELDS}
         payload.update(event_version=1, event_id=event_id, timestamp_utc=utc_now(), profile=self.profile,
@@ -146,11 +225,18 @@ class StateStore:
             extras = dict(extras)
             excerpt = extras.pop('excerpt', None)
             payload.update(extras)
-        self.db.execute('INSERT INTO events(event_id,profile,unique_key,payload) VALUES(?,?,?,?)',
-                        (event_id, self.profile, unique_key, json.dumps(payload, ensure_ascii=False, allow_nan=False)))
+        encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False)
+        self._make_room(1, len(encoded.encode()))
+        cursor = self.db.execute('INSERT INTO events(event_id,profile,unique_key,payload) VALUES(?,?,?,?)',
+                                 (event_id, self.profile, unique_key, encoded))
+        if cursor.lastrowid and cursor.lastrowid % 1024 == 0:
+            self._trim_statistics()
         if excerpt is not None:
             self.db.execute('INSERT INTO excerpts VALUES(?,?,?,?)',
                             (event_id, self.profile, excerpt, time.time() + self.excerpt_retention_days * 86400))
+        if self.export_requested is not None:
+            # The exporter reads under the same store lock after commit or rollback.
+            self.export_requested.set()
         return event_id, True
 
     def record_event(self, event_type, context, *, unique_key=None):
@@ -264,6 +350,11 @@ class StateStore:
             rows = self.db.execute('SELECT name,sum(value) FROM counters WHERE ' + ' AND '.join(where) + ' GROUP BY name', args).fetchall()
         return dict.fromkeys(COUNTERS, 0) | dict(rows)
 
+    def has_pending_events(self):
+        with self._lock:
+            return self.db.execute('SELECT 1 FROM events WHERE profile=? AND exported=0 LIMIT 1',
+                                   (self.profile,)).fetchone() is not None
+
     def outbox_count(self):
         with self._lock:
             return self.db.execute('SELECT count(*) FROM events WHERE profile=? AND exported=0', (self.profile,)).fetchone()[0]
@@ -278,11 +369,14 @@ class StateStore:
 
     def pending_events(self):
         with self._lock:
-            return self.db.execute('SELECT seq,event_id,payload FROM events WHERE profile=? AND exported=0 ORDER BY seq LIMIT 10000', (self.profile,)).fetchall()
+            return self.db.execute(
+                'SELECT seq,event_id,payload FROM events WHERE profile=? AND exported=0 ORDER BY seq LIMIT ?',
+                (self.profile, min(self.max_outbox, 10000))).fetchall()
 
-    def ack_event(self, event_id):
+    def ack_events(self, event_ids):
         with self.transaction():
-            self.db.execute('UPDATE events SET exported=1 WHERE profile=? AND event_id=?', (self.profile, event_id))
+            self.db.executemany('UPDATE events SET exported=1 WHERE profile=? AND event_id=?',
+                                ((self.profile, event_id) for event_id in event_ids))
 
     def report(self, *, session_id=None, operation_id=None, limit=100, after_sequence=0):
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:

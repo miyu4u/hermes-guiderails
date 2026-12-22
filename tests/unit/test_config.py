@@ -5,6 +5,18 @@ from guiderails.rules import PatternError
 
 
 class ConfigTests(unittest.TestCase):
+    def test_profile_byte_limits(self):
+        config = RuntimeConfig.from_yaml('schema_version: 1')
+        self.assertEqual(config.limits.max_document_bytes, 1024 ** 2)
+        logging = config.as_dict()['logging']
+        self.assertEqual(logging['max_audit_bytes'], 64 * 1024 ** 2)
+        self.assertEqual(logging['max_database_bytes'], 512 * 1024 ** 2)
+        for section, key in [('limits', 'max_document_bytes'), ('logging', 'max_audit_bytes'),
+                             ('logging', 'max_database_bytes')]:
+            for invalid in ['0', '-1', 'true', '1048576.0', '"1048576"', 'null']:
+                with self.subTest(key=key, value=invalid), self.assertRaises(PatternError):
+                    RuntimeConfig.from_yaml(f'schema_version: 1\n{section}: {{{key}: {invalid}}}')
+
     def test_max_rejections_requires_a_nonnegative_integer(self):
         self.assertEqual(RuntimeConfig.from_yaml('schema_version: 1').max_rejections, 3)
         for value in (0, 1, 3):

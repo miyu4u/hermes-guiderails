@@ -22,7 +22,6 @@ from .rules import PatternError, parse
 from .state import StateStore, StorageError
 
 
-MAX_DOCUMENT_BYTES = 1024 * 1024
 _ID = re.compile(r'[0-9a-f]{32}')
 _DIGEST = re.compile(r'[0-9a-f]{64}')
 logger = logging.getLogger(__name__)
@@ -79,7 +78,8 @@ class Draft:
 
 
 class PatternManager:
-    def __init__(self, home, *, authorizer, provider=None, profile='default', limits=None, config=None, redactor=None):
+    def __init__(self, home, *, authorizer, provider=None, profile='default', limits=None, config=None,
+                 redactor=None, background_export=False):
         if not callable(authorizer):
             raise ValueError('management_authorizer_required')
         self.authorizer, self.provider = authorizer, provider
@@ -104,6 +104,7 @@ class PatternManager:
         logging = config.as_dict()['logging']
         self.store = StateStore(
             self.root / 'state.sqlite3', profile=profile, mode=config.mode,
+            max_audit_bytes=logging['max_audit_bytes'], max_database_bytes=logging['max_database_bytes'],
             max_outbox=logging['max_outbox'], excerpts=logging['excerpts'],
             excerpt_chars=logging['excerpt_chars'], redactor=redactor,
             excerpt_retention_days=logging['excerpt_retention_days'],
@@ -118,6 +119,8 @@ class PatternManager:
                 rotate_utc_daily=logging['rotate_utc_daily'], retention_days=logging['retention_days'],
                 max_archive_bytes=logging['max_archive_bytes'],
             )
+            if background_export:
+                self.audit.start()
             with self._lock():
                 self._reconcile()
                 try:
@@ -125,7 +128,10 @@ class PatternManager:
                 except (PatternError, InspectionError) as exc:
                     self.last_error = str(exc).partition(':')[0]
         except BaseException:
-            self.store.close()
+            if hasattr(self, 'audit'):
+                self.audit.close()
+            else:
+                self.store.close()
             raise
 
     def __enter__(self):
@@ -135,7 +141,7 @@ class PatternManager:
         self.close()
 
     def close(self):
-        self.store.close()
+        self.audit.close()
 
     @property
     def engine(self):
@@ -165,14 +171,14 @@ class PatternManager:
             if skip_managed and path == self._managed:
                 continue
             try:
-                content = read_bytes(path, MAX_DOCUMENT_BYTES - size)
+                content = read_bytes(path, self.limits.max_document_bytes - size)
                 text = content.decode('utf-8')
             except FileTooLargeError as exc:
                 raise PatternError('pattern_sources_too_large') from exc
             except (FileIOError, OSError, UnicodeError) as exc:
                 raise PatternError('invalid_pattern_source') from exc
             size += len(content)
-            rules.extend(parse(text, allow_empty=True)['rules'])
+            rules.extend(parse(text, allow_empty=True, max_bytes=self.limits.max_document_bytes)['rules'])
             if len(rules) > self.limits.max_rules:
                 raise PatternError('rules_limit')
         return rules
@@ -253,7 +259,7 @@ class PatternManager:
         if not callable(callback):
             raise PatternError('pattern_provider_required')
         schema_path = Path(__file__).with_name('schemas') / 'pattern-set.v1.schema.json'
-        schema = json.loads(read_text(schema_path, MAX_DOCUMENT_BYTES))
+        schema = json.loads(schema_path.read_text(encoding='utf-8'))
         contract = {
             'schema': schema, 'output': 'pattern-set YAML or JSON object', 'enabled': False,
             'requirements': ['match or regex', 'positive and negative corpus', 'bounded instruction', 'data only'],
@@ -267,7 +273,8 @@ class PatternManager:
         """Recheck authority and persist a validated, inactive draft."""
         self._authorize(principal, 'propose')
         try:
-            data = parse(_json(proposal) if isinstance(proposal, dict) else proposal)
+            data = parse(_json(proposal) if isinstance(proposal, dict) else proposal,
+                         max_bytes=self.limits.max_document_bytes)
         except PatternError:
             raise
         except (ValueError, TypeError, RecursionError) as exc:
@@ -284,7 +291,7 @@ class PatternManager:
         )
         draft = Draft(uuid.uuid4().hex, validated.digest, validated.snapshot.document, warnings)
         content = _json(asdict(draft)).encode('utf-8')
-        if len(content) > MAX_DOCUMENT_BYTES:
+        if len(content) > self.limits.max_document_bytes:
             raise PatternError('draft_too_large')
         atomic_write(self.drafts / (draft.draft_id + '.json'), content)
         return draft
@@ -293,7 +300,7 @@ class PatternManager:
         if not isinstance(draft_id, str) or not _ID.fullmatch(draft_id):
             raise PatternError('invalid_draft_id')
         try:
-            text = read_text(self.drafts / (draft_id + '.json'), MAX_DOCUMENT_BYTES)
+            text = read_text(self.drafts / (draft_id + '.json'), self.limits.max_document_bytes)
         except (OSError, FileIOError) as exc:
             raise PatternError('invalid_draft_path') from exc
         except UnicodeError as exc:
@@ -318,7 +325,7 @@ class PatternManager:
         draft = self._draft(draft_id)
         if not isinstance(expected_digest, str) or not _DIGEST.fullmatch(expected_digest) or not hmac.compare_digest(draft.digest, expected_digest):
             raise PatternError('approval_digest_mismatch')
-        incoming = parse(draft.document)['rules']
+        incoming = parse(draft.document, max_bytes=self.limits.max_document_bytes)['rules']
         for rule in incoming:
             if rule['enabled']:
                 raise PatternError('invalid_draft_data')
@@ -329,18 +336,17 @@ class PatternManager:
 
     def _read_managed(self):
         try:
-            return read_bytes(self._managed, MAX_DOCUMENT_BYTES)
+            return read_bytes(self._managed, self.limits.max_document_bytes)
         except FileNotFoundError:
             return None
         except (FileIOError, OSError) as exc:
             raise PatternError('invalid_managed_patterns') from exc
 
-    @staticmethod
-    def _managed_rules(content):
+    def _managed_rules(self, content):
         if content is None:
             return []
         try:
-            return parse(content.decode('utf-8'), allow_empty=True)['rules']
+            return parse(content.decode('utf-8'), allow_empty=True, max_bytes=self.limits.max_document_bytes)['rules']
         except UnicodeError as exc:
             raise PatternError('invalid_managed_patterns') from exc
 
@@ -379,8 +385,6 @@ class PatternManager:
             if current != prepared['managed_after_digest']:
                 raise StorageError('pattern_change_effect_unknown')
             context = {key: prepared[key] for key in ('operation_id', 'ruleset_digest', 'receipt_ref', 'decision')}
-            if self.store.outbox_count() >= self.store.max_outbox:
-                self.audit.flush()
             candidate = RuleEngine.from_yaml(_document(self._sources()), limits=self.limits)
             if candidate.digest != context['ruleset_digest']:
                 raise StorageError('pattern_change_effect_unknown')
@@ -395,7 +399,7 @@ class PatternManager:
 
     def apply(self, text, *, principal, origin='manual'):
         self._authorize(principal, 'apply')
-        incoming = parse(text)['rules']
+        incoming = parse(text, max_bytes=self.limits.max_document_bytes)['rules']
         with self._lock():
             self._reconcile()
             return self._apply(incoming, self._read_managed(), origin=origin)
@@ -407,7 +411,7 @@ class PatternManager:
         managed = {rule['id']: rule for rule in previous}
         managed.update((rule['id'], rule) for rule in incoming)
         document = (_document(list(managed.values())) + '\n').encode('utf-8')
-        if len(document) > MAX_DOCUMENT_BYTES:
+        if len(document) > self.limits.max_document_bytes:
             raise PatternError('invalid_managed_patterns')
         external = self._sources(skip_managed=True, size=len(document))
         external_ids = {rule['id'] for rule in external}
@@ -503,6 +507,7 @@ class PatternManager:
             'ruleset_digest': engine.digest if engine is not None else None,
             'rule_count': len(engine.rules) if engine is not None else 0,
             'error_code': self.last_error, 'outbox_count': self.store.outbox_count(),
+            'audit_usage': self.store.audit_usage(),
         }
 
     def stats(self, *, principal, **filters):
